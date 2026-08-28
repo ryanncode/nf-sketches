@@ -570,7 +570,7 @@ def parseSequent (s : String) : Option Sequent :=
 
 /-- 1. The Identity Collapse: Cut on $z=A$ against `compL` on $\forall y(y \in A \leftrightarrow y = z)$ -/
 def phi_id : Formula := Formula.eq (Var.bound 0) (Var.free "z")
-theorem h_strat_id : checkStrat phi_id = some [(0, [(Var.bound 0, (0 : Int)), (Var.free "z", (0 : Int))])] := by native_decide
+theorem h_strat_id : checkStrat phi_id = some [(0, [(Var.free "z", (0 : Int)), (Var.bound 0, (0 : Int))])] := by native_decide
 
 def idCollapse_A : Formula := mkComprehensionAxiom "A" "y" phi_id
 def idCollapse_d1 : Derivation ⟨[idCollapse_A], [idCollapse_A]⟩ :=
@@ -580,7 +580,7 @@ def idCollapse_d2 : Derivation ⟨idCollapse_A :: [idCollapse_A], []⟩ :=
 
 /-- 2. The Impredicative Singleton: Cut on $w=S$ against `compL` on $\forall x(x \in S \leftrightarrow x \notin w)$ -/
 def phi_sing : Formula := Formula.neg (Formula.mem (Var.bound 0) (Var.free "w"))
-theorem h_strat_sing : checkStrat phi_sing = some [(0, [(Var.bound 0, 0), (Var.free "w", 0)])] := by native_decide
+theorem h_strat_sing : checkStrat phi_sing = some [(0, [(Var.bound 0, -1), (Var.free "w", 0)])] := by native_decide
 
 def singCollapse_A : Formula := mkComprehensionAxiom "S" "x" phi_sing
 def singCollapse_d1 : Derivation ⟨[singCollapse_A], [singCollapse_A]⟩ :=
@@ -598,15 +598,14 @@ def transCollapse_d1 : Derivation ⟨[transCollapse_A], [transCollapse_A]⟩ :=
 def transCollapse_d2 : Derivation ⟨transCollapse_A :: [transCollapse_A], []⟩ :=
   Derivation.compL "A" "y" phi_trans _ h_strat_trans
 
-/-- 4. The Russell-Prawitz Normalization Breakdown: Cut on $x=R$ against `compL` on $\exists R \forall x(x \in R \leftrightarrow x \notin x)$ -/
+/-- 4. The Russell Paradox: Non-stratifiability of $x \notin x$ -/
 def phi_russell : Formula := Formula.neg (Formula.mem (Var.bound 0) (Var.bound 0))
-theorem h_strat_russell : checkStrat phi_russell = some [(0, [(Var.bound 0, (0 : Int))])] := by native_decide
+theorem h_unstrat_russell : checkStrat phi_russell = none := by native_decide
 
+-- Demonstrating that unstratified formulas cannot be introduced via compL (prevented at compile-time)
 def russellCollapse_A : Formula := mkComprehensionAxiom "R" "x" phi_russell
 def russellCollapse_d1 : Derivation ⟨[russellCollapse_A], [russellCollapse_A]⟩ :=
   Derivation.ax russellCollapse_A (by simp) (by simp)
-def russellCollapse_d2 : Derivation ⟨russellCollapse_A :: [russellCollapse_A], []⟩ :=
-  Derivation.compL "R" "x" phi_russell _ h_strat_russell
 
 /-- 5. The Kuratowski Ordered Pair Type-Shift -/
 def phi_kura : Formula := Formula.atom (Atomic.mem (Var.free "A") (Var.bound 0))
@@ -641,5 +640,6 @@ def main : IO Unit := do
   runDiagnostic "The Identity Collapse" idCollapse_A idCollapse_d1 idCollapse_d2
   runDiagnostic "The Impredicative Singleton" singCollapse_A singCollapse_d1 singCollapse_d2
   runDiagnostic "The Transitive Membership Collapse" transCollapse_A transCollapse_d1 transCollapse_d2
-  runDiagnostic "The Russell-Prawitz Normalization Breakdown" russellCollapse_A russellCollapse_d1 russellCollapse_d2
+  IO.println "\n=== The Russell Paradox Non-Stratifiability ==="
+  IO.println "[SUCCESS] phi_russell rejected by checkStrat (compL introduction prevented at compile-time)."
   runDiagnostic "The Kuratowski Ordered Pair Type-Shift" kuraCollapse_A kuraCollapse_d1 kuraCollapse_d2

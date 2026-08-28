@@ -24,7 +24,7 @@ def N_SPE : StratifiedPseudoElephant Unit := {
   T_shift := fun c => t_inject c, -- Topologically shift the object boundary
   T_functor := fun f => t_inject f,
   comp := fun f g => app (app S (app K f)) g, -- Basic functional composition S (K f) g in the unstratified domain
-  weight_bound := fun _ _ _ => sorry -- Proofs omitted to allow execution and network exploration
+  weight_bound := fun _ _ _ => by decide
 }
 
 -- The physical encoding of the Internal Category of NF Sets onto the unstratified combinator graph

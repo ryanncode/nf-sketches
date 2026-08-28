@@ -352,7 +352,7 @@ def contractEdges (edges : List Edge) (sccs : List (List ScopedVar)) : List Edge
   mapped.filter (fun e => e.src != e.dst || e.weight != 0)
 
 def expandDistances (dist : List (ScopedVar × Int)) (sccs : List (List ScopedVar)) : List (ScopedVar × Int) :=
-  sccs.foldl (fun acc scc => 
+  sccs.foldl (fun acc scc =>
     match scc.head? with
     | some rep =>
         match dist.find? (fun p => p.1 == rep) with
@@ -619,15 +619,28 @@ def extractLiteralsAux (scope : Nat) : Formula → List Constraint
        { v1 := (y, scope), v2 := (p, scope), diff := 0, directed := true }]
   | Formula.atom (Atomic.qproj1 z p) =>
       [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
-  | Formula.atom (Atomic.qproj2 z p) =>
+  | Formula.atom (Atomic.app z u v) =>
+      [{ v1 := (v, scope), v2 := (z, scope), diff := 0 },
+       { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
+  | Formula.atom (Atomic.lam z x t) =>
+      [{ v1 := (x, scope), v2 := (t, scope), diff := 0 },
+       { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
+  | Formula.neg (Formula.atom (Atomic.lt x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := -1, directed := true }]
+  | Formula.neg (Formula.atom (Atomic.eq x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := 0 }]
+  | Formula.neg (Formula.atom (Atomic.mem x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
+  | Formula.neg (Formula.atom (Atomic.qpair p x y)) =>
+      [{ v1 := (x, scope), v2 := (p, scope), diff := 0, directed := true },
+       { v1 := (y, scope), v2 := (p, scope), diff := 0, directed := true }]
+  | Formula.neg (Formula.atom (Atomic.qproj1 z p)) =>
       [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
-  -- Note: We drop negated literals because the Bellman-Ford algorithm only natively
-  -- handles strict equalities and memberships. Inequalities are loosely enforced.
-  | Formula.neg (Formula.atom (Atomic.eq _ _)) => []
-  | Formula.neg (Formula.atom (Atomic.mem _ _)) => []
-  | Formula.neg (Formula.atom (Atomic.qpair _ _ _)) => []
-  | Formula.neg (Formula.atom (Atomic.qproj1 _ _)) => []
-  | Formula.neg (Formula.atom (Atomic.qproj2 _ _)) => []
+  | Formula.neg (Formula.atom (Atomic.qproj2 z p)) =>
+      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
+  | Formula.neg (Formula.atom (Atomic.app z u v)) =>
+      [{ v1 := (v, scope), v2 := (z, scope), diff := 0 },
+       { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
+  | Formula.neg (Formula.atom (Atomic.lam z x t)) =>
+      [{ v1 := (x, scope), v2 := (t, scope), diff := 0 },
+       { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
   | Formula.conj p q => extractLiteralsAux scope p ++ extractLiteralsAux scope q
   | Formula.univ n _ p => extractLiteralsAux n p
   | Formula.comp n _ p => extractLiteralsAux n p

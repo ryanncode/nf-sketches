@@ -49,7 +49,7 @@ def exampleSimpLoop : Except String ProofState := do
 def exampleSchonfinkel : Except String ProofState := do
   let start : ProofState := [{
     ctx := [],
-    target := univ "x" "scope" (atom (mem (Var.bound 0) (Var.free "y")))
+    target := univ 0 "x" (atom (mem (Var.bound 0) (Var.free "y")))
   }]
   let s1 ← elevateTactic start
   schonfinkelTactic s1

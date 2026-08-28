@@ -142,7 +142,7 @@ def deffTactic (macroName : String) (body : Formula) : Tactic
   | g :: gs =>
     Except.ok ({ g with ctx := (macroName, body) :: g.ctx } :: gs)
 
-/-- 
+/--
 Schonfinkel Bracket Abstraction Algorithm.
 Translates functional dependencies into SKI combinator topologies natively.
 -/
@@ -190,8 +190,8 @@ def haveTactic (name : String) (f : Formula) : Tactic
     let g2 := { g with ctx := (name, f) :: g.ctx }
     Except.ok (g1 :: g2 :: gs)
 
-/-- 
-DAG Isomorphism check utilizing Kosaraju's SCC flattening. 
+/--
+DAG Isomorphism check utilizing Kosaraju's SCC flattening.
 Mathematically subsumes symm and trans by extracting context constraints
 and checking if A and B fall into the exact same Strongly Connected Component.
 -/
