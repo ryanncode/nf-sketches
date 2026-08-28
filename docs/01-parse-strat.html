@@ -391,6 +391,12 @@ Stratification successful.</code></pre>
 <li><code>\/</code>: Disjunction (OR)</li>
 <li><code>~</code>: Negation (NOT)</li>
 <li><code>e</code>: Set Membership (e.g., <code>x e y</code>) <em>(Note: Monist uses <code>in</code>, but Lean 4 reserves <code>in</code>, so <code>e</code> is used here)</em></li>
+<li><code>forall</code> or <code>∀</code>: Universal Quantifier (<code>forall x, P</code> / <code>forall x. P</code>)</li>
+<li><code>exists</code> or <code>∃</code>: Existential Quantifier (<code>exists x, P</code> / <code>exists x. P</code>)</li>
+<li><code>/\</code> or <code>∧</code>: Conjunction (AND)</li>
+<li><code>\/</code> or <code>∨</code>: Disjunction (OR)</li>
+<li><code>~</code> or <code>¬</code>: Negation (NOT)</li>
+<li><code>in</code>, <code>e</code>, or <code>∈</code>: Set Membership (e.g., <code>x in y</code>, <code>x e y</code>, <code>x ∈ y</code>)</li>
 <li><code>&lt;</code>: Typestate Inequality (e.g., <code>x &lt; y</code>)</li>
 <li><code>{x | P(x)}</code>: Set Comprehension</li>
 </ul>
@@ -402,6 +408,7 @@ Stratification successful.</code></pre>
 <li><code>theorem &lt;name&gt; &lt;formula&gt;</code>: Start a new proof with a target goal.</li>
 <li><code>save_session &lt;file&gt;</code> / <code>load_session &lt;file&gt;</code>: Persist proof state JSONs.</li>
 <li><code>deff &lt;name&gt; &lt;args...&gt; := &lt;formula&gt;</code>: Pre-compile an AST Macro.</li>
+<li><code>deff &lt;name&gt;(&lt;args&gt;) := &lt;formula&gt;</code>: Pre-compile an AST Macro (supports parenthesized signatures and space-delimited fallback).</li>
 </ul>
 </section>
 <section id="interactive-tactics" class="level3" data-number="1.3.3">

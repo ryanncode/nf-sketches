@@ -55,7 +55,7 @@ partial def tokenize (s : String) : List Token :=
     | '-' :: '>' :: rest => go rest (Token.impl :: acc)
     | '→' :: rest => go rest (Token.impl :: acc)
     | '=' :: rest => go rest (Token.eq :: acc)
-    | 'e' :: rest => go rest (Token.mem :: acc)
+    | '∈' :: rest => go rest (Token.mem :: acc)
     | ',' :: rest => go rest (Token.comma :: acc)
     | '∀' :: rest => go rest (Token.forall_tok :: acc)
     | '∃' :: rest => go rest (Token.exists_tok :: acc)
@@ -65,6 +65,7 @@ partial def tokenize (s : String) : List Token :=
           let v := String.ofList varChars
           if v == "forall" then go rest' (Token.forall_tok :: acc)
           else if v == "exists" then go rest' (Token.exists_tok :: acc)
+          else if v == "in" || v == "e" then go rest' (Token.mem :: acc)
           else go rest' (Token.var v :: acc)
         else
           go rest acc
@@ -235,33 +236,48 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
   let args := parts.tail
 
   if cmd == "help" then
-    stdout.putStrLn "Commands:"
-    stdout.putStrLn "  help                          - Show this help message"
-    stdout.putStrLn "  exit                          - Exit the REPL"
-    stdout.putStrLn "  save_session <file>           - Save current session to a JSON file"
-    stdout.putStrLn "  load_session <file>           - Load a session from a JSON file"
-    stdout.putStrLn "  eval <formula>                - Evaluate a formula"
-    stdout.putStrLn "  step <formula>                - Step-by-step diagnostic evaluation"
-    stdout.putStrLn "  assume <name> <formula>       - Add a named axiom"
-    stdout.putStrLn "  theorem <name> <formula>      - Set a new goal to prove"
-    stdout.putStrLn "  show_goal                     - Show the current goal state"
-    stdout.putStrLn "  intro [name]                  - Introduce a hypothesis or variable"
-    stdout.putStrLn "  exact <name>                  - Close goal if it matches hypothesis exactly"
-    stdout.putStrLn "  split                         - Split a conjunction goal into two"
-    stdout.putStrLn "  left                          - Prove left side of a disjunction"
-    stdout.putStrLn "  right                         - Prove right side of a disjunction"
-    stdout.putStrLn "  apply <name>                  - Apply a theorem/hypothesis"
-    stdout.putStrLn "  destruct <name> [n1] [n2]     - Break down a hypothesis"
-    stdout.putStrLn "  rewrite <name>                - Substitute variables using equality"
-    stdout.putStrLn "  refl                          - Prove equality via DAG Isomorphism (SCC)"
-    stdout.putStrLn "  simp                          - Unfold definitions to Normal Form"
-    stdout.putStrLn "  have <name> <formula>         - Assert intermediate topological lemma"
-    stdout.putStrLn "  stratify                      - Oracle Call to close stratifiable goals"
-    stdout.putStrLn "  elevate                       - Apply T-Functor shift to variables"
-    stdout.putStrLn "  collapse_loop                 - Contract 0-weight cycles mid-proof"
-    stdout.putStrLn "  schonfinkel                   - Compile target to SKI combinator topology"
-    stdout.putStrLn "  qed                           - Finish proof"
-    stdout.putStrLn "  abort                         - Abort current proof"
+    stdout.putStrLn "================================================================================"
+    stdout.putStrLn "                              NF SKETCHES ITP HELP                              "
+    stdout.putStrLn "================================================================================"
+    stdout.putStrLn "Syntax & Operators:"
+    stdout.putStrLn "  Connectives:   /\\ (AND), \\/ (OR), ~ (NOT), -> or → (IMPL), <-> (IFF)"
+    stdout.putStrLn "  Set Theory:    in, e, ∈ (MEMBERSHIP), = (EQUALITY), < (STRATUM OFFSET)"
+    stdout.putStrLn "  Quantifiers:   forall x, P / ∀ x, P    exists x, P / ∃ x, P"
+    stdout.putStrLn "  Comprehension: { x | P }"
+    stdout.putStrLn ""
+    stdout.putStrLn "Environment & Macros:"
+    stdout.putStrLn "  deff <name>(<args>) := <formula>  - Pre-compile and SCC-flatten an AST macro"
+    stdout.putStrLn "  assume <name> <formula>           - Register a named axiom into context"
+    stdout.putStrLn "  theorem <name> <formula>          - Initialize a new theorem proof goal"
+    stdout.putStrLn "  show_goal                         - Display active goal context and target"
+    stdout.putStrLn "  save_session <file.json>          - Persist session and theorems to JSON"
+    stdout.putStrLn "  load_session <file.json>          - Load session and theorems from JSON"
+    stdout.putStrLn "  eval <formula>                    - Evaluate formula topology and limits"
+    stdout.putStrLn "  step <formula>                    - Step-by-step diagnostic constraint trace"
+    stdout.putStrLn "  check_strat <formula>             - Run raw Bellman-Ford cycle check"
+    stdout.putStrLn "  qed                               - Complete and register verified proof"
+    stdout.putStrLn "  abort                             - Discard current proof attempt"
+    stdout.putStrLn "  exit / quit                       - Exit REPL"
+    stdout.putStrLn ""
+    stdout.putStrLn "Proof Tactics:"
+    stdout.putStrLn "  intro [name]                      - Introduce hypothesis or universal variable"
+    stdout.putStrLn "  exact <name>                      - Close goal if hypothesis matches target"
+    stdout.putStrLn "  apply <name>                      - Backward chaining on implication"
+    stdout.putStrLn "  split                             - Split conjunction goal into sub-goals"
+    stdout.putStrLn "  left / right                      - Prove left/right branch of disjunction"
+    stdout.putStrLn "  destruct <name> [n1] [n2]         - Deconstruct hypothesis in context"
+    stdout.putStrLn "  rewrite <name>                    - Equality substitution on target"
+    stdout.putStrLn "  refl                              - Prove equality via DAG Isomorphism (SCC)"
+    stdout.putStrLn "  simp                              - Unfold definitions into Normal Form"
+    stdout.putStrLn "  have <name> <formula>             - Assert intermediate topological lemma"
+    stdout.putStrLn "  cut <formula>                     - Diagnostic cut: branch on intermediate"
+    stdout.putStrLn "  focus_hyp <name>                  - Move hypothesis to front of context"
+    stdout.putStrLn "  defer                             - Rotate current goal to end of queue"
+    stdout.putStrLn "  stratify                          - Oracle call: solve via Bellman-Ford"
+    stdout.putStrLn "  elevate                           - Apply T-functor shift to variables"
+    stdout.putStrLn "  collapse_loop                     - Contract 0-weight cycles mid-proof"
+    stdout.putStrLn "  schonfinkel                       - Compile target to SKI combinator tree"
+    stdout.putStrLn "================================================================================"
     repl stdin stdout env ps
   else if cmd == "save_session" then
     let filename := args.head!
@@ -358,18 +374,28 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
         stdout.putStrLn "Failed to parse formula."
         repl stdin stdout env ps
     else if cmd == "deff" then
-      -- Syntax: deff name arg1 arg2 ... := formula
+      -- Syntax: deff name(arg1, arg2) := formula (primary)
+      -- Fallback: deff name arg1 arg2 := formula
       let eqIdx := args.findIdx? (fun x => x == ":=")
       match eqIdx with
       | some i =>
-        let macroArgs := args.take i
-        if macroArgs.isEmpty then
-          stdout.putStrLn "Usage: deff <name> [args...] := <formula>"
+        let sigStr := String.intercalate " " (args.take i)
+        let formulaStr := String.intercalate " " (args.drop (i + 1))
+        let (macroName, macroParams) :=
+          if sigStr.contains '(' && sigStr.contains ')' then
+            let parts := sigStr.splitOn "("
+            let name := parts.head!.trimAscii.toString
+            let rest := (parts.tail!.head!.splitOn ")").head!.trimAscii.toString
+            let rawParams := rest.splitOn ","
+            let params := rawParams.map (fun s => s.trimAscii.toString) |>.filter (fun s => s.length > 0)
+            (name, params)
+          else
+            let tokens := (args.take i).filter (fun s => s.length > 0)
+            (tokens.headD "", tokens.drop 1)
+        if macroName.isEmpty then
+          stdout.putStrLn "Usage: deff <name>(<args>) := <formula>"
           repl stdin stdout env ps
         else
-          let macroName := macroArgs.head!
-          let macroParams := macroArgs.tail
-          let formulaStr := String.intercalate " " (args.drop (i + 1))
           match parseFormula formulaStr env.macros with
           | some f =>
             match evaluateFullFormula f with
@@ -383,7 +409,7 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
             stdout.putStrLn "Failed to parse formula."
             repl stdin stdout env ps
       | none =>
-        stdout.putStrLn "Usage: deff <name> [args...] := <formula>"
+        stdout.putStrLn "Usage: deff <name>(<args>) := <formula>"
         repl stdin stdout env ps
     else if cmd == "assume" then
       let name := args.head!

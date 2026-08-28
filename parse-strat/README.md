@@ -21,15 +21,25 @@ Before diving into proofs, here is exactly how the `parse-strat` Lexical Scanner
     * OR: `\/` (e.g., `A \/ B`)
     * IMPLIES: `->` (e.g., `A -> B`)
     * NOT: `~` (e.g., `~A`)
+    * AND: `/\`, `∧` (e.g., `A /\ B`)
+    * OR: `\/`, `∨` (e.g., `A \/ B`)
+    * IMPLIES: `->`, `→` (e.g., `A -> B`)
+    * NOT: `~`, `¬` (e.g., `~A`)
     * IFF: `<->` (e.g., `A <-> B`)
 * **Quantifiers:**
     * For All: `forall x. P(x)`
     * Exists: `exists y. Q(y)`
+    * For All: `forall x, P(x)` / `forall x. P(x)` / `∀ x, P(x)`
+    * Exists: `exists y, Q(y)` / `exists y. Q(y)` / `∃ y, Q(y)`
 * **Set Theory Operations:**
     * Comprehension: `{ x | P(x) }`
     * Membership: `x e y`
+    * Membership: `x in y`, `x e y`, `x ∈ y`
     * Equality: `x = y`
     * Typestate Inequality: `x < y`
+* **Macro Definitions:**
+    * Canonical: `deff Name(param1, param2) := <formula>`
+    * Fallback: `deff Name param1 param2 := <formula>`
 
 ## Usage
 
@@ -142,6 +152,7 @@ The Lean `parse-strat` ITP uses a command set strictly unified with the Rust bac
 * `assume <name> <formula>`: Register a named axiom into the global environment.
 * `theorem <name> <formula>`: Start a new proof with a target goal and enter tactical mode.
 * `deff <name> <args...> := <formula>`: Pre-compile an AST Macro. This runs Kosaraju's SCC algorithm instantly, mapping zero-weight connections into a flattened DAG ready for injection into proof graphs.
+* `deff <name>(<args>) := <formula>`: Pre-compile an AST Macro (supports parenthesized signatures and space-delimited fallback). This runs Kosaraju's SCC algorithm instantly, mapping zero-weight connections into a flattened DAG ready for injection into proof graphs.
 * `show_goal`: Print the active target goal and its local context/hypotheses. Note that variable De Bruijn occurrences (`@n`) are kept invisible inside the active tactic state for cleaner navigation.
 * `qed`: Conclude an interactive proof if all goals are solved.
 * `abort`: Cancel the current interactive proof.

@@ -157,6 +157,12 @@ The constraint extraction clearly visualizes how `K` acts as the set boundary, r
 * `\/`: Disjunction (OR)
 * `~`: Negation (NOT)
 * `e`: Set Membership (e.g., `x e y`) *(Note: Monist uses `in`, but Lean 4 reserves `in`, so `e` is used here)*
+* `forall` or `∀`: Universal Quantifier (`forall x, P` / `forall x. P`)
+* `exists` or `∃`: Existential Quantifier (`exists x, P` / `exists x. P`)
+* `/\` or `∧`: Conjunction (AND)
+* `\/` or `∨`: Disjunction (OR)
+* `~` or `¬`: Negation (NOT)
+* `in`, `e`, or `∈`: Set Membership (e.g., `x in y`, `x e y`, `x ∈ y`)
 * `<`: Typestate Inequality (e.g., `x < y`)
 * `{x | P(x)}`: Set Comprehension
 
@@ -165,6 +171,7 @@ The constraint extraction clearly visualizes how `K` acts as the set boundary, r
 * `theorem <name> <formula>`: Start a new proof with a target goal.
 * `save_session <file>` / `load_session <file>`: Persist proof state JSONs.
 * `deff <name> <args...> := <formula>`: Pre-compile an AST Macro.
+* `deff <name>(<args>) := <formula>`: Pre-compile an AST Macro (supports parenthesized signatures and space-delimited fallback).
 
 ### Interactive Tactics
 * `intro [name]`: Introduce a premise.
