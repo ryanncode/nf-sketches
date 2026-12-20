@@ -10,10 +10,6 @@ globs = ["NfValidate.**"]
 name = "Experimental"
 globs = ["Experimental.**"]
 
-[[require]]
-name = "mathlib"
-git = "https://github.com/leanprover-community/mathlib4.git"
-
 [[lean_exe]]
 name = "nf-validate"
 root = "Main"

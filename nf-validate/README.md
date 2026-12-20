@@ -1,86 +1,59 @@
 # NF-Validate: Core NF Logic Stratification Library
 
-A mathematical validation engine for Quine's New Foundations (NF) set theory. This Lean library evaluates logical formulas to determine structural soundness and stratifiability. Built as a "compiler-as-witness," the codebase strictly translates abstract philosophical logic into machine-readable syntax, subsequently mathematically guaranteeing its own accuracy through dependent type theory.
+`nf-validate` is a zero-Mathlib Lean 4 library for checking and formally certifying weak stratification in Quine's New Foundations (NF) set theory. Rather than enforcing consistency through an infinite cumulative hierarchy of sets or universe levels, it reduces stratification to integer difference constraints over finite graphs and certifies every result with machine-checked soundness and completeness proofs.
 
-## Philosophical Explication: The Grammar of Sets
+## The Grammar of Weak Stratification
 
-In standard Zermelo-Fraenkel set theory, paradoxical sets are avoided through the iterative conception of set formation, often modeled via an unbounded cumulative hierarchy. Quine's New Foundations (NF) takes a radically different approach. Stratification is an entirely grammatical constraint.
+In Quine's New Foundations, a formula is stratifiable if every variable can be assigned an integer type level such that:
 
-In NF, a logical formula is considered stratifiable if and only if one can assign an integer "type level" to every variable such that:
+1. Equalities ($x = y$) place both variables at the same level: $l(x) = l(y)$.
+2. Memberships ($x \in y$) raise the level by one: $l(y) = l(x) + 1$.
+3. Strict level constraints ($x < y$) enforce $l(x) \le l(y) - 1$, while Quine ordered pairs remain flat ($l(p) = l(x) = l(y)$).
 
-1. For every equality $x = y$, their assigned levels are identical: $l(x) = l(y)$.
-2. For every membership relation $x ∈ y$, the level of the right side is exactly one greater than the left: $l(y) = l(x) + 1$.
-
-By approaching set theory as a structural proof problem, this validator avoids redundant model-theoretic iterative hierarchies. The operational focus shifts entirely to executing logic as a mechanical, syntactic process. The engine acts as an algorithmic syntax checker, operationalizing the systematic ambiguity of the language.
+Under **weak stratification**, variables bound inside distinct quantifier scopes are partitioned into independent scoped variables while all atoms within a scope must stratify together—avoiding false positives across disjunctions or implications. By default (`EvalConfig.default`), declared Strongly Cantorian constants such as the Universal Set ($V \in V$) are permitted outside comprehensions while comprehension interiors (`{x | ...}`) remain strictly stratified; `EvalConfig.strict` enforces pure Quine NF with no bedrock exemptions.
 
 ## Architecture
 
-The software architecture is structured as a continuous mathematical proof. The transition from abstract syntax evaluation to graph-theoretic verification is rigorously certified within the Lean environment.
+### 1. Locally Nameless AST & Constraint Extraction
 
-### 1. Abstract Syntax Tree (AST) Bifurcation
+The AST separates propositional connectives and quantifiers from set-theoretic atomic relations (`eq`, `mem`, `lt`, Quine pairs/projections, and combinatory application/abstraction). Constraint extraction walks the formula directly—without exponential DNF expansion—emitting scoped integer difference edges for every atom:
 
-The foundational data structure strictly separates standard propositional connectives from domain-specific set-theoretic primitives using a locally nameless representation.
+* $x \in y$ produces a forward edge $(x, y, +1)$ and a backward edge $(y, x, -1)$.
+* $x = y$ and Quine pairs produce bidirectional zero-weight edges.
+* Directional relations ($x < y$, application, abstraction) produce signed upper-bound edges.
 
-Standard variable substitution functions well across normal logical connectives during semantic truth evaluations. Passing complex terms into atomic relations, however, triggers the dynamic shifts in relative type assignments unique to NF. By sequestering the `eq` and `mem` relations within a dedicated Atomic type, the system isolates the precise operational bottleneck where classical first-order logic mechanisms break down under restricted syntactic constraints.
+### 2. Three-Stage Constraint Solver
 
-### 2. DNF Reduction and Constraint Generation
+Every formula graph passes through a deterministic three-stage solver:
 
-Complex, branching logical statements are algorithmically flattened into Disjunctive Normal Form (DNF). The validator distributes conjunctions over disjunctions and pushes negations down to the atomic level using verified implementations of De Morgan's laws.
+1. **Equality-Graph BFS ($O(V + E)$):** Resolves pure bidirectional NF constraints in linear time and extracts closed negative-weight cycles directly via BFS-tree lowest common ancestors.
+2. **Tarjan SCC + Kahn DAG Shortest Paths ($O(V + E)$):** Collapses zero-weight equivalence cycles in a single pass and relaxes acyclic directed constraints in topological order.
+3. **Bellman-Ford Fallback ($O(V \cdot E)$):** Handles arbitrary directed cyclic graphs, producing either a valid integer level assignment or an explicit negative-weight cycle witnessing an Extensionality Collision.
 
-Once flattened, the formula is translated into a series of directed subgraphs. Rather than forcing a single monolithic type assignment across the entire formula (strict global stratification), the constraints are partitioned by **quantifier scope**, establishing the mathematical baseline for **Weak Stratification**. The grammatical rules of NF are converted into integer difference inequalities:
+### 3. Machine-Checked Certification & Canonicity Audit
 
-* $x ∈ y$ generates a forward edge $(x, y)$ with weight 1 and a backward edge $(y, x)$ with weight -1.
-* $x = y$ generates bidirectional zero-weight edges.
+Certification is decoupled from solver heuristics through two total, structurally recursive checkers (`verifyWitness` and `verifyNegativeCycle`) backed by formal proofs in `StratificationSoundness.lean`:
 
-### 3. The Bellman-Ford Evaluator
+* **Bounded Convergence & Cycle Extraction:** `KIterationBound.lean`, `TelescopingSum.lean`, and `NegativeCycleExtraction.lean` establish Bellman-Ford monotonicity, telescoping negative-cycle contradictions, and a self-contained constructive finite-list Pigeonhole Principle in pure Lean 4 `Init` (with zero Mathlib dependency).
+* **Automated Axiom & Flat-Universe Gate:** `NfValidate.PrintAxioms` audits 30 core declarations at build time, confirming that the executable checkers depend on zero axioms, the core certification and pigeonhole proofs depend on zero `Classical.choice`, no audited contract uses `sorry`, `native_decide`, or custom axioms, and every contract lives flat in `Type 0`/`Prop` with zero universe polymorphism.
 
-The system processes the generated constraints using a verified implementation of the Bellman-Ford algorithm.
+## Building & Running
 
-If the logic is grammatically consistent, the traversal computes the shortest paths and produces a minimal valid numbering system (a "witness" context). If the logic contains a paradox (e.g., the cyclical constraint $x ∈ x$, requiring $l(x) = l(x) + 1$), the algorithm detects a negative-weight cycle and rigorously extracts the contradiction path.
+`nf-validate` requires only the pinned Lean 4 toolchain—no Mathlib or external packages.
 
-### 4. Mathematical Certification (The Soundness Proofs)
+```bash
+# Build the library, frozen verification contracts, and PrintAxioms audit gate
+lake build NfValidate NfValidate.Statements NfValidate.PrintAxioms
 
-The most critical feature of this codebase is its self-verification. The compiler mechanically checks its own proofs to guarantee that the cycle-detection logic perfectly executes the grammatical rules of the targeted logic system.
+# Run the NFI vs. NFP diagnostic executable
+lake build nf-validate && ./.lake/build/bin/nf-validate
 
-* **Bounded Convergence:** The implementation leverages structural induction to verify that edge relaxation strictly preserves monotonicity and terminates within $|V|-1$ iterations.
-* **Combinatorial Extraction:** Relying on Lean's Mathlib, the system applies the Pigeonhole Principle to prove that any continuously updating path traversing beyond the graph's vertex cardinality mathematically guarantees a geometric cycle.
-* **Algebraic Contradiction:** To bypass dependent-type unification deadlocks inherent to indexed path slicing, the validator employs a list projection strategy. It utilizes a telescoping sum over the extracted edge list. Because the loop is closed, mapped vertex distances algebraically cancel to zero, definitively proving that the subset of constraints generating the cycle possesses a total weight strictly less than zero.
-
-## Note on I/O and Interactive Use
-
-To maintain its purity as a strict logical library, `nf-validate` contains no runtime string parsing or interactive REPL features. All interactive parsing, execution loops, and test suites are located in the dedicated `parse-strat` module.
-
-## Compilation and Execution
-
-The system requires the standard Lean 4 toolchain and Mathlib.
-
-### 1. Library Verification
-To strictly compile the mathematical library and mechanically verify all geometric soundness proofs:
-
-```Bash
-lake build NfValidate
+# Run the acyclic/weak-stratification profiler
+lake build profile-acyclic && ./.lake/build/bin/profile-acyclic
 ```
 
-### 2. The NFI vs. NFP Diagnostic
-The primary executable runs an automated diagnostic evaluating the structural bounds of the Natural Numbers against the disparate predicative (NFP) and impredicative (NFI) typings of NF.
-
-To execute the diagnostic:
-
-```Bash
-lake build nf-validate
-./.lake/build/bin/nf-validate
-```
-
-### 3. Algorithmic Profiling
-The `profile-acyclic` executable benchmarks the performance of AST compilation and the $O(N^2)$ geometric graph validators. It specifically targets the evaluation of weak stratification bounds utilizing Kosaraju's algorithm against massive matrices of disjoint and deeply connected components.
-
-To run the profiler:
-
-```Bash
-lake build profile-acyclic
-./.lake/build/bin/profile-acyclic
-```
+For interactive string parsing, theorem proving, and SMT-LIB v2 witness auditing, see [`parse-strat`](../parse-strat/README.md).
 
 ## Navigation
 - ➡️ **Next in Pipeline:** [`seq-embed`](../seq-embed/README.md)
-- 🏠 **Companion Hardware Engine:** [Monist (Rust/WGSL)](https://github.com/ryanncode/monist)
+- 🏠 **Companion Engine:** [Monist (Rust/WGSL)](https://github.com/ryanncode/monist)

@@ -8,25 +8,21 @@ This Lean module bypasses the Calculus of Inductive Constructions to establish a
 
 Standard execution of highly saturated impredicative sets (e.g., $V \in V$) exhausts memory boundaries due to unbounded recursion. `untyped-comb` solves this through:
 
-1. **Algorithmic T-Weaking**: Implementing Thomas Forster's $T$-operator ($x \mapsto \iota"x$) as a topological geometric distance map that algorithmically shifts implicit type levels to stabilize the expression.
-2. **Acyclic Combinatorial Translation**: Using Directed Acyclic Graphs (DAGs) and Tarjan's algorithm (upgraded from Kosaraju's) to identify strongly connected components (SCCs) in a single pass and securely flatten non-well-founded logical regressions into stabilized terminals.
-3. **Topologically-Guided Lazy Reduction**: Applying explicit `lazy_thunk` abstractions embedding Buss's Bounded Arithmetic (via Okasaki's suspensions) combined with Karp's Minimum Cycle Mean (MCM) approximation to establish firm K-Iteration halting limits. Further formalized with Mazza's Interaction Monoid endomorphisms to map physical DAG paths dynamically via Girard's execution formula, ensuring the system registers paradoxical self-reference as a terminal state without crashing.
-4. **Combinatory Executable Standard Library (`CombLib`)**: A suite of Church-encoded primitives proving the engine's Turing completeness.
-   - **Inductive Types**: Direct node-collision topologies mapping boolean logic, arithmetic (`succ`, `add`, `mult`), and inductive lists (`cons`, `head`, `tail`).
-   - **Self-Models**: Applying the Y-Combinator to construct models of Quine atoms ($\Omega = \{\Omega\}$) and the universal set ($V \in V$).
-   - **Frege-Russell Numerals**: Modeling cardinality via properties of sets.
-   - **Transfinite Cardinal Arithmetic**: Setting the foundation for native operations on Aleph limits bypassing the Axiom of Choice.
+1. **Algorithmic T-Weaking**: Implements Thomas Forster's $T$-operator ($x \mapsto \iota"x$) as a topological shift that stabilizes impredicative level offsets.
+2. **Acyclic Combinatorial Translation**: Uses hash-consed Directed Acyclic Graphs (DAGs) and single-pass Tarjan strongly connected component (SCC) contraction to isolate cyclic regressions cleanly.
+3. **Exact Karp MCM & Bounded Lazy Reduction**: Pairs fuel-enforced `lazy_thunk` suspensions with exact integer/rational Karp Minimum Cycle Mean (MCM) bounds (`UntypedComb.MCM`)—eliminating floating-point approximation drift—to establish firm K-Iteration limits that halt negative-weight cycles at zero steps.
+4. **Bounded-Pole Interactive Realizability (`UntypedComb.Realizability`)**: Rather than forcing untyped self-referential combinators into a restrictive static termination type system, open terms are specified behaviorally by coupling them with counter-environments and checking convergence inside a Karp-MCM-bounded pole—backed by constructive adequacy and fuel-monotonicity theorems mirrored 1-to-1 in Rust's `monist-comb`.
+5. **Combinatory Standard Library (`CombLib`)**: Provides Church-encoded booleans, numerals, recursion, lists, and self-models alongside experimental sketches for Frege-Russell numerals, cardinals, and categorical NF semantics.
 
 ## Build and Run
 
-To compile the codebase and run the tests (which evaluate safe halting of recursive models and DAG acyclic flattening):
+To build the package (zero Mathlib required) and run the DAG, exact Karp MCM, and bounded-pole realizability tests:
 
 ```bash
 cd untyped-comb
 lake build
+lake env lean UntypedComb/DAGTests.lean
 ```
-
-All combinatory limits and logical evaluations are formally verified natively within Lean's runtime.
 
 ### Profiling Performance Limits
 

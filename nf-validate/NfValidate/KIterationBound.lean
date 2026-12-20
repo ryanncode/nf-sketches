@@ -1,7 +1,6 @@
 import NfValidate
 import NfValidate.GraphSemantics
 import NfValidate.BellmanFordInvariants
-import Mathlib.Tactic.Linarith
 
 /-!
 # K-Iteration Bound
@@ -44,7 +43,7 @@ Lemma mapping structural list recursion to functional iteration sequences.
 Validates that running relaxations `k` times on a single swept graph is equivalent to
 sweeping a `k`-times relaxed graph.
 -/
-lemma relaxEdgesN_succ_lem (edges : List Edge) (dist : List (ScopedVar × Int)) (k : Nat) :
+theorem relaxEdgesN_succ_lem (edges : List Edge) (dist : List (ScopedVar × Int)) (k : Nat) :
   relaxEdgesN edges (relaxEdges edges dist []).1 k = (relaxEdges edges (relaxEdgesN edges dist k) []).1 := by
   induction k generalizing dist with
   | zero => rfl
@@ -77,43 +76,43 @@ def relaxStep (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) ×
 Constraint guarantee verifying that after relaxing an edge `e`, the graph destination node
 is definitively bounded below or equal to the source distance augmented by the edge weight.
 -/
-lemma relaxStep_bound (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (e : Edge) :
+theorem relaxStep_bound (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (e : Edge) :
   lookup (relaxStep acc e).1 e.dst ≤ lookup acc.1 e.src + e.weight := by
   dsimp [relaxStep]
   split
-  · next h => rw [lookup_update_eq]
-  · next h => linarith
+  · next h => rw [lookup_update_eq]; exact Int.le_refl _
+  · next h => omega
 
 /--
 Stepwise guarantee asserting the fundamental non-increasing property of topological constraint relaxations.
 Distances can only decrease natively as graph limits tighten.
 -/
-lemma relaxStep_monotone_step (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (e : Edge) (v : ScopedVar) :
+theorem relaxStep_monotone_step (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (e : Edge) (v : ScopedVar) :
   lookup (relaxStep acc e).1 v ≤ lookup acc.1 v := by
   dsimp [relaxStep]
   split
-  · next h => apply lookup_update_le; linarith
-  · next h => rfl
+  · next h => apply lookup_update_le; omega
+  · next h => exact Int.le_refl _
 
 /--
 Generalizes `relaxStep_monotone_step` over iterative folds, guaranteeing holistic downward
 monotonicity across lists of unrolled abstract syntax constraints.
 -/
-lemma relaxEdges_foldl_monotone_gen (edges : List Edge) (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (v : ScopedVar) :
+theorem relaxEdges_foldl_monotone_gen (edges : List Edge) (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (v : ScopedVar) :
   lookup (edges.foldl relaxStep acc).1 v ≤ lookup acc.1 v := by
   induction edges generalizing acc with
-  | nil => rfl
+  | nil => exact Int.le_refl _
   | cons e edges ih =>
     have h1 := ih (relaxStep acc e)
     have h2 := relaxStep_monotone_step acc e v
     change lookup (edges.foldl relaxStep (relaxStep acc e)).1 v ≤ _
-    linarith
+    omega
 
 /--
 Bounds structural fold executions algorithmically. Ensures recursive sub-folds respect
 topological distance bounds dictated inherently by the unrolled AST constraints.
 -/
-lemma relaxEdges_foldl_edge_bound_gen (remaining : List Edge) (e : Edge) (h_in : e ∈ remaining)
+theorem relaxEdges_foldl_edge_bound_gen (remaining : List Edge) (e : Edge) (h_in : e ∈ remaining)
   (acc : List (ScopedVar × Int) × List (ScopedVar × ScopedVar) × Bool) (dist : List (ScopedVar × Int))
   (h_le : ∀ v, lookup acc.1 v ≤ lookup dist v) :
   lookup (remaining.foldl relaxStep acc).1 e.dst ≤ lookup dist e.src + e.weight := by
@@ -126,13 +125,13 @@ lemma relaxEdges_foldl_edge_bound_gen (remaining : List Edge) (e : Edge) (h_in :
       have h2 := relaxStep_bound acc e
       have h3 := h_le e.src
       change lookup (remaining.foldl relaxStep (relaxStep acc e)).1 e.dst ≤ _
-      linarith
+      omega
     | tail _ h_in =>
       have h_le_next : ∀ v, lookup (relaxStep acc e').1 v ≤ lookup dist v := by
         intro v
         have h1 := relaxStep_monotone_step acc e' v
         have h2 := h_le v
-        linarith
+        omega
       have h_ih := ih h_in (relaxStep acc e') h_le_next
       change lookup (remaining.foldl relaxStep (relaxStep acc e')).1 e.dst ≤ _
       exact h_ih
@@ -154,7 +153,7 @@ theorem relaxEdges_foldl_edge_bound (edges : List Edge) (e : Edge) (h_in : e ∈
   change lookup (edges.foldl relaxStep (dist, pred, changed)).1 e.dst ≤ _
   apply relaxEdges_foldl_edge_bound_gen edges e h_in (dist, pred, changed) dist
   intro v
-  rfl
+  exact Int.le_refl _
 
 /--
 Top-level semantic equivalent of `relaxEdges_foldl_edge_bound` applying directly to the pure
@@ -182,4 +181,4 @@ theorem k_iteration_bound (edges : List Edge) (d : List (ScopedVar × Int)) (k :
     rw [relaxEdgesN_succ]
     have h1 := relaxEdges_edge_bound edges e h_in (relaxEdgesN edges d k_) []
     rw [h_eq] at h1
-    linarith
+    omega

@@ -15,25 +15,22 @@ jobs:
         run: |
           curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> $GITHUB_PATH
-      - name: Build nf-validate (including StratificationSoundness proofs)
+      - name: Build nf-validate (zero-Mathlib soundness proofs & PrintAxioms gate)
         run: |
           cd nf-validate
-          lake exe cache get
-          lake build
+          lake build NfValidate NfValidate.Statements NfValidate.PrintAxioms nf-validate profile-acyclic
           lake exe nf-validate
-      - name: Build untyped-comb
+      - name: Build untyped-comb and run DAG/MCM/Realizability tests
         run: |
           cd untyped-comb
-          lake exe cache get
           lake build
+          lake env lean UntypedComb/DAGTests.lean
       - name: Build seq-embed
         run: |
           cd seq-embed
-          lake exe cache get
           lake build
       - name: Build parse-strat and run test suite
         run: |
           cd parse-strat
-          lake exe cache get
           lake build
           lake env lean Tests/test_suite.lean

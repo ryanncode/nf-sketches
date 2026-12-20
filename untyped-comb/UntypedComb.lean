@@ -1,6 +1,7 @@
 import UntypedComb.Core
 import UntypedComb.InteractionMonoid
 import UntypedComb.Reduction
+import UntypedComb.Realizability
 import UntypedComb.Topological
 import UntypedComb.Diagnostic
 import UntypedComb.Tests

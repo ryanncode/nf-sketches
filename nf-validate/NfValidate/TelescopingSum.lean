@@ -22,18 +22,18 @@ inductive EdgeChain : List (GenericEdge V) → V → V → Prop where
   | cons (e : GenericEdge V) {es : List (GenericEdge V)} {w v : V} (heq : e.dst = w) (h : EdgeChain es w v) : EdgeChain (e :: es) e.src v
 
 -- 2. Prove a lemma telescoping_cycle_sum that sums the inequalities M(dst) ≤ M(src) + weight over a valid edge chain.
-lemma telescoping_chain_sum (M : V → Int) (edges : List (GenericEdge V)) (u v : V) (h : EdgeChain edges u v) :
+theorem telescoping_chain_sum (M : V → Int) (edges : List (GenericEdge V)) (u v : V) (h : EdgeChain edges u v) :
   (M v - M u) = (edges.map (fun e => M e.dst - M e.src)).sum := by
   induction h with
   | nil u => simp
   | cons e heq h' ih =>
     simp [heq]
     omega
-lemma telescoping_cycle_sum (M : V → Int) (edges : List (GenericEdge V)) (u : V) (h : EdgeChain edges u u) :
+theorem telescoping_cycle_sum (M : V → Int) (edges : List (GenericEdge V)) (u : V) (h : EdgeChain edges u u) :
   0 = (edges.map (fun e => M e.dst - M e.src)).sum := by
   have h_chain := telescoping_chain_sum M edges u u h
   omega
-lemma cycleWeightSum_append (l1 l2 : List (GenericEdge V)) :
+theorem cycleWeightSum_append (l1 l2 : List (GenericEdge V)) :
   cycleWeightSum (l1 ++ l2) = cycleWeightSum l1 + cycleWeightSum l2 := by
   induction l1 with
   | nil =>
@@ -50,7 +50,7 @@ lemma cycleWeightSum_append (l1 l2 : List (GenericEdge V)) :
     have h3 : cycleWeightSum (head :: tail) = head.weight + cycleWeightSum tail := by rfl
     rw [h3]
     omega
-lemma sum_diff_ge_weight_sum (M : V → Int) (edges : List (GenericEdge V))
+theorem sum_diff_ge_weight_sum (M : V → Int) (edges : List (GenericEdge V))
   (h_parent : ∀ e ∈ edges, M e.dst ≥ M e.src + e.weight) :
   (edges.map (fun e => M e.dst - M e.src)).sum ≥ cycleWeightSum edges := by
   induction edges with
@@ -61,6 +61,7 @@ lemma sum_diff_ge_weight_sum (M : V → Int) (edges : List (GenericEdge V))
     rw [h2]
     have h3 : ([] : List Int).sum = 0 := by rfl
     rw [h3]
+    omega
   | cons head tail ih =>
     have h1 : (head :: tail).map (fun e => M e.dst - M e.src) = (M head.dst - M head.src) :: tail.map (fun e => M e.dst - M e.src) := by rfl
     rw [h1]
@@ -83,7 +84,7 @@ lemma sum_diff_ge_weight_sum (M : V → Int) (edges : List (GenericEdge V))
   This formalizes the core algebraic contradiction isolating the negative weight guarantee.
 -/
 
-lemma cycleWeightSum_negative_of_strict_ineq (M : V → Int) (pref suff : List (GenericEdge V)) (strict_e : GenericEdge V) (u : V)
+theorem cycleWeightSum_negative_of_strict_ineq (M : V → Int) (pref suff : List (GenericEdge V)) (strict_e : GenericEdge V) (u : V)
   (h_chain : EdgeChain (pref ++ strict_e :: suff) u u)
   (h_parent_pref : ∀ e ∈ pref, M e.dst ≥ M e.src + e.weight)
   (h_parent_suff : ∀ e ∈ suff, M e.dst ≥ M e.src + e.weight)

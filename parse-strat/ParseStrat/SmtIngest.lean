@@ -1,5 +1,6 @@
 import Lean
 import NfValidate
+import ParseStrat.Parser
 
 open Lean
 
@@ -128,6 +129,9 @@ private def parseSmtInt : SExpr → Except String Int
 
 structure SmtInfo where
   formulaName : String := ""
+  formulaSource : Option String := none
+  evalMode : Option String := none
+  varMap : Option (List (String × ScopedVar)) := none
   status : Option String := none
   collisionTrace : Option String := none
   successDepths : Option String := none
@@ -162,10 +166,37 @@ private def parseCycleEdges : List SExpr → Except String (List (String × Stri
       return (u, v, w) :: tl
   | other :: _ => Except.error s!"SMT parse error: malformed cycle edge {reprStr other}"
 
+private def parseNatAtom : SExpr → Except String Nat
+  | SExpr.atom s =>
+      match s.toNat? with
+      | some n => Except.ok n
+      | none => Except.error s!"SMT parse error: expected non-negative integer, found '{s}'"
+  | other => Except.error s!"SMT parse error: expected non-negative integer, found {reprStr other}"
+
+private def parseVarMapEntries : List SExpr → Except String (List (String × ScopedVar))
+  | [] => Except.ok []
+  | SExpr.list [SExpr.atom sym, SExpr.atom "free", SExpr.str name, scopeExpr] :: rest => do
+      let sc ← parseNatAtom scopeExpr
+      let tl ← parseVarMapEntries rest
+      return (sym, (Var.free name, sc)) :: tl
+  | SExpr.list [SExpr.atom sym, SExpr.atom "bound", idxExpr, scopeExpr] :: rest => do
+      let idx ← parseNatAtom idxExpr
+      let sc ← parseNatAtom scopeExpr
+      let tl ← parseVarMapEntries rest
+      return (sym, (Var.bound idx, sc)) :: tl
+  | other :: _ => Except.error s!"SMT parse error: malformed var-map entry {reprStr other}"
+
 private def processCommand (cmd : SExpr) (st : ParsedSmt) : Except String ParsedSmt :=
   match cmd with
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":formula-name", SExpr.str s] =>
       Except.ok { st with info := { st.info with formulaName := s } }
+  | SExpr.list [SExpr.atom "set-info", SExpr.atom ":formula-source", SExpr.str s] =>
+      Except.ok { st with info := { st.info with formulaSource := some s } }
+  | SExpr.list [SExpr.atom "set-info", SExpr.atom ":eval-mode", SExpr.str s] =>
+      Except.ok { st with info := { st.info with evalMode := some s } }
+  | SExpr.list [SExpr.atom "set-info", SExpr.atom ":var-map", SExpr.list entries] => do
+      let vm ← parseVarMapEntries entries
+      return { st with info := { st.info with varMap := some vm } }
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":status", SExpr.atom s] =>
       Except.ok { st with info := { st.info with status := some s } }
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":extensionality-collision-trace", SExpr.str s] =>
@@ -202,11 +233,52 @@ def parseSmtLib (content : String) : ParsedSmt :=
   | Except.ok smt => smt
   | Except.error _ => {}
 
+private def lookupVarMap (vm : List (String × ScopedVar)) (sym : String) : Option ScopedVar :=
+  (vm.find? (fun (k, _) => k == sym)).map Prod.snd
+
+/--
+Verifies exact QF_LIA edge-set parity between the asserted SMT constraints and the
+originating NF formula when `:formula-source` metadata is provided, preventing
+statement-mismatch tampering between the claimed formula and the asserted graph.
+-/
+private def verifyFormulaSpecParity (smt : ParsedSmt) : Except String (Option String) := do
+  match smt.info.formulaSource with
+  | none => return none
+  | some src =>
+      let cfg ← match smt.info.evalMode with
+        | some "strict" => Except.ok EvalConfig.strict
+        | some "sc-bedrock" | none => Except.ok EvalConfig.default
+        | some other => Except.error s!"Unknown :eval-mode '{other}' (expected 'sc-bedrock' or 'strict')"
+      let vm ← match smt.info.varMap with
+        | some m => Except.ok m
+        | none => Except.error ":formula-source requires :var-map metadata for spec-parity verification"
+      let parsedFormula ← match ParseStrat.Parser.parseFormulaChecked src with
+        | Except.ok f => Except.ok f
+        | Except.error err => Except.error s!"Failed to re-parse :formula-source '{src}': {err}"
+      let expectedEdges : List Edge :=
+        buildEdges (extractConstraintsWithSC cfg false 0 parsedFormula)
+      let mappedEdges ← smt.edges.mapM fun (srcSym, dstSym, w) => do
+        let u ← match lookupVarMap vm srcSym with
+          | some sv => Except.ok sv
+          | none => Except.error s!"Asserted variable '{srcSym}' missing from :var-map"
+        let v ← match lookupVarMap vm dstSym with
+          | some sv => Except.ok sv
+          | none => Except.error s!"Asserted variable '{dstSym}' missing from :var-map"
+        return ({ src := u, dst := v, weight := w } : Edge)
+      let missingExpected := expectedEdges.filter (fun e => !(mappedEdges.contains e))
+      let unexpectedAsserted := mappedEdges.filter (fun e => !(expectedEdges.contains e))
+      if !missingExpected.isEmpty || !unexpectedAsserted.isEmpty then
+        Except.error s!"Spec-parity mismatch against :formula-source '{src}': {missingExpected.length} missing expected edge(s), {unexpectedAsserted.length} unexpected asserted edge(s)."
+      let modeLabel := smt.info.evalMode.getD "sc-bedrock"
+      return some s!"Formula Spec-Parity: PASS ({expectedEdges.length} canonical edges match ':formula-source' under {modeLabel})."
+
 /--
 Independently solves the imported SMT-LIB difference constraint graph in Lean
 AND certifies Rust's exported witness or negative cycle via Lean's total
 kernel-verified checkers (`verifyWitness` / `verifyNegativeCycle`).
-Returns `true` iff Lean and Rust agree AND all witnesses/cycles pass certification.
+When `:formula-source` metadata is present, also independently re-parses the
+originating NF formula and enforces exact QF_LIA edge-set parity.
+Returns `true` iff Lean and Rust agree AND all witnesses/cycles/spec checks pass.
 -/
 def performEquivalenceCheck (content : String) : IO Bool := do
   match parseSmtLibChecked content with
@@ -214,6 +286,13 @@ def performEquivalenceCheck (content : String) : IO Bool := do
       IO.println s!"SMT-LIB Ingest Parse Error: {err}"
       return false
   | Except.ok smt =>
+      match verifyFormulaSpecParity smt with
+      | Except.error specErr =>
+          IO.println s!"Equivalence Check FAILED (Spec-Parity): {specErr}"
+          return false
+      | Except.ok (some msg) => IO.println msg
+      | Except.ok none => pure ()
+
       let scopedVars := smt.vars.map parseSmtVar
       let constraints : List Constraint := smt.edges.map fun (src, dst, w) =>
         { v1 := parseSmtVar src, v2 := parseSmtVar dst, diff := w, directed := true }

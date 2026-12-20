@@ -1,16 +1,12 @@
-import Mathlib.Data.Fintype.Basic
-
 /-!
-# Finite Type Graphs for Combinatorial Proofs
+# Finite Graphs for Combinatorial Proofs
 
-This module defines the graph structures over finite types (`Fintype`).
-The shift to finite types is a deliberate design choice to unlock combinatorial proofs
-that guarantee termination. By bounding the graph geometrically (i.e., restricting the
-number of vertices to a finite set), we inherently prevent unbounded type generation
-and avoid redundant iterative hierarchies.
+This module defines bounded graph path structures over finite vertex sets
+without requiring external libraries. Bounding path lengths explicitly prevents
+unbounded type generation and enables constructive inductive termination proofs.
 -/
 
-variable {V : Type} [Fintype V] [DecidableEq V]
+variable {V : Type} [DecidableEq V]
 
 /--
 A generic edge in a graph over a finite type `V`.

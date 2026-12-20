@@ -2,6 +2,7 @@ import UntypedComb.Core
 import UntypedComb.DAG
 import UntypedComb.MCM
 import UntypedComb.Reduction
+import UntypedComb.Realizability
 
 namespace UntypedComb
 
@@ -69,5 +70,31 @@ def testExactMcmNegativeCycleHaltsZero : Bool :=
   !verifyMcmLowerBound d { num := 0, den := 1 }
 
 #eval testExactMcmNegativeCycleHaltsZero
+
+-- Test: Bounded-pole realizability converges on valid combinators and fails on negative-MCM / tight budget
+def testRealizabilityPoleConvergence : Bool :=
+  let cfg : PoleConfig := { maxSteps := 16, scDepth := 0 }
+  let idSuite : List CounterEnv := [
+    CounterEnv.applyArg (Comb.var "x"),
+    CounterEnv.discardConst (Comb.var "ok")
+  ]
+  realizesOrthogonality cfg Comb.I idSuite &&
+  (evalInPole cfg (Comb.app (Comb.app Comb.K (Comb.var "a")) (Comb.var "b"))).1 == PoleOutcome.convergedNormalForm 1
+
+#eval testRealizabilityPoleConvergence
+
+def testRealizabilityNegativeMcmAndTightBudget : Bool :=
+  let (dNeg, _) := buildCyclicGraph (Comb.var "paradox") (-1)
+  let negPole := PoleConfig.fromDAG dNeg
+  let omega := Comb.app (Comb.app (Comb.app Comb.S Comb.I) Comb.I) (Comb.app (Comb.app Comb.S Comb.I) Comb.I)
+  let tightPole : PoleConfig := { maxSteps := 3, scDepth := 0 }
+  let scPole : PoleConfig := { maxSteps := 4, scDepth := 1 }
+  (evalInPole negPole Comb.I).1 == PoleOutcome.negativeCycleRegress &&
+  !satisfiesCounterEnv negPole Comb.I .idEnv &&
+  (evalInPole tightPole omega).1 == PoleOutcome.stepBudgetExceeded 3 1 &&
+  (evalInPole scPole omega).1 == PoleOutcome.scCutExceeded 2 1 &&
+  satisfiesCounterEnv tightPole omega (.discardConst (Comb.var "safe"))
+
+#eval testRealizabilityNegativeMcmAndTightBudget
 
 end UntypedComb

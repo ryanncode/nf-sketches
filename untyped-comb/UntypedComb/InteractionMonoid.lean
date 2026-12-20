@@ -20,7 +20,7 @@ structure InteractionMonoid where
   annihilation_c : ∀ (x : Comb), c_star (c x) = x
 
   -- Commutation invariance: the stack sequence of auxiliary ports remains independent.
-  commutation_fg : ∀ (x y : Comb), f (g x) = g (f x)
+  commutation_fg : ∀ (x : Comb), f (g x) = g (f x)
 
 /--
   Calculates the companion bracket mapping: [x, y] = f(x) + g(y)
