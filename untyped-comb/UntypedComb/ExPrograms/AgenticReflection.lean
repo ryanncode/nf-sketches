@@ -2,6 +2,12 @@ import UntypedComb.CombLib.Agent
 import UntypedComb.DAG
 import UntypedComb.Translation
 
+/-!
+# EXPERIMENTAL / SPECULATIVE SIMULATION
+Illustrative script demonstrating agentic-reflection messaging with prototype constants.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 open CombLib.Agent
 open UntypedComb
 

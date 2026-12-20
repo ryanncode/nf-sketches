@@ -3,6 +3,12 @@ import UntypedComb.Categorical
 import UntypedComb.Reduction
 import UntypedComb.CombLib.YonedaTest
 
+/-!
+# EXPERIMENTAL / INTERFACE SKETCH
+Demonstrates symbolic `Categorical` structure signatures without verified category laws.
+See `prd-nf-sketches.md` §6.2.
+-/
+
 namespace UntypedComb.Examples
 
 open Comb

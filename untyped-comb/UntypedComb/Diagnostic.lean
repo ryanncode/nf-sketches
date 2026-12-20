@@ -1,6 +1,12 @@
 import UntypedComb.Core
 import UntypedComb.Topological
 
+/-!
+# EXPERIMENTAL / PROTOTYPE SKETCH
+Uses static combinator level proxies (`I ↦ 0`, `K ↦ 1`, `S ↦ 2`) rather than live
+`NfValidate` stratification witnesses. Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace UntypedComb
 
 /--

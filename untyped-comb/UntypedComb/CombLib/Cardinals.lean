@@ -4,6 +4,12 @@ import UntypedComb.CombLib.Lists
 import UntypedComb.CombLib.Recursion
 import UntypedComb.CombLib.Numerals
 
+/-!
+# EXPERIMENTAL / PROTOTYPE SKETCH
+Exploratory choice-free cardinal combinator sketches (contains symbolic `cardMul` placeholder).
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace UntypedComb.CombLib.Cardinals
 
 open Comb

@@ -2,6 +2,12 @@ import UntypedComb.Core
 import UntypedComb.CombLib.CausalGraph
 import UntypedComb.CombLib.Accelerator
 
+/-!
+# EXPERIMENTAL / SPECULATIVE PROTOTYPE
+Symbolic combinator knot analogies (`electron_knot`, `nucleon_braid`).
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace CombLib.Particles
 
 open CombLib.Causal (causal_braid symmetric_node saturated_boundary)

@@ -1,5 +1,12 @@
 import UntypedComb.Core
 
+/-!
+# EXPERIMENTAL / INTERFACE SKETCH
+This module defines exploratory Stratified Pseudo Elephant (SPE) structure signatures
+without categorical/functor/isomorphism law proofs. Quarantined from the verified core
+(`NfValidate`, `ParseStrat`, `SeqEmbed`); see `prd-nf-sketches.md` §6.2.
+-/
+
 namespace UntypedComb
 
 /--

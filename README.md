@@ -1,6 +1,6 @@
 # <div align="center">The NF Sketches Lab</div>
 
-_A proof-theoretic engine utilizing Lean 4 for_ $O(V+E)$ _topological bounds checking to enable acyclic combinatory graph reduction._
+_A machine-checked Lean 4 verification and theorem-proving lab for Quine's New Foundations (NF) weak stratification, certified SMT-LIB v2 differential auditing, sequent calculus diagnostics, and bounded combinatory reduction — synchronized 1-to-1 with Rust ([The Monist Engine](https://github.com/ryanncode/monist))._
 
 <div align="center">
   <br>
@@ -16,107 +16,82 @@ _A proof-theoretic engine utilizing Lean 4 for_ $O(V+E)$ _topological bounds che
 
 ## The Dual-Verification Pipeline
 
-Structural certainty requires mathematical rigor. This repository serves as the formal half of our fully synchronized **Differential Equivalence Testing** pipeline. It links the high-speed Rust evaluator ([The Monist Engine](https://github.com/ryanncode/monist)) to a machine-checked mathematical embedding in Lean 4.
+**NF Sketches** is the formal Lean 4 half of the **Differential Equivalence Testing** pipeline paired with [The Monist Engine](https://github.com/ryanncode/monist):
 
-When a geometric compilation occurs in Monist, the core engine exports an SMT-LIB witness explicitly capturing the graph's evaluation limits. This Lean interpreter ingests that block via an independent Bellman-Ford implementation to trace the identical constraints. By doing so, **NF Sketches** mathematically proves that the bare-metal GPU execution matches machine-checked logical soundness.
-
-**The Core Motivation:** Traditional set theories and type systems (like Homotopy Type Theory) rely on infinite hierarchical towers of universes (`U0:U1:U2...`) to avoid self-referential paradoxes. This introduces heavy computational friction. **NF Sketches** provides a truly flat alternative based on "Syntactic Monism." The system averts logical collapse by shifting the burden of consistency entirely away from the ontological structure onto the syntax via topological stratification constraints. This allows the logic engine to natively accommodate a Universal Set ($V \in V$) and process reality as a unified, cohesive network without artificial hierarchical scaffolding.
+1. **Certified Solver & Formal Proofs (`nf-validate`)**: Enforces strict conjunctive weak stratification (all atoms within a scope stratify together; no DNF partial-branch loophole) using a 3-tier solver ($O(V+E)$ BFS potential + LCA cycle extraction, iterative Tarjan 0-weight SCC + Kahn DAG shortest path, and Bellman-Ford fallback). Every SAT witness and UNSAT negative cycle is checked by total kernel-decidable functions (`verifyWitness` and `verifyNegativeCycle`) backed by machine-checked **soundness and completeness** theorems in `NfValidate/StratificationSoundness.lean` (zero `sorry`, zero `axiom`, zero `native_decide`).
+2. **Hybrid Universal Set (`V ∈ V`) & SC Bedrock (`EvalConfig`)**:
+   - **Default Mode (`EvalConfig.default`)**: Neutralizes membership edges touching declared Strongly Cantorian constants (`["V"]` by default) strictly **outside comprehensions** (`inComp = false`). Undeclared `x ∈ x` and all comprehension interiors (`{x | ...}`, `{V | V ∈ V}`) remain strictly stratified (`IsStratifiedWithSC`).
+   - **Strict Pure NF Mode (`EvalConfig.strict` / `--eval-strict`)**: Pure Quine NF weak stratification with zero SC exemptions.
+3. **Strict S-Expression SMT-LIB v2 Certification (`parse-strat --ingest-smt`)**: Parses SMT-LIB v2 witnesses exported by Rust `monist`, independently certifies both Rust's and Lean's witnesses/cycles, and exits non-zero on any malformed input, tampered witness, or status discrepancy.
 
 ---
 
 ## Setup and Building
 
-This repository contains multiple interconnected Lean projects.
+This repository contains 4 interconnected Lake packages (`nf-validate`, `untyped-comb`, `seq-embed`, `parse-strat`) pinned to Lean `v4.32.0-rc1` (see each package's `lean-toolchain`). Always `cd` into a package directory before invoking `lake`.
 
-### Quick Build
-
-To execute a fast build of a specific module (e.g. the REPL sandbox), navigate to its directory and run:
+### Quick Build & Test
 
 ```bash
-lake build
-```
+# 1. Build core stratification library & soundness/completeness proofs
+cd nf-validate && lake build
 
-### Full Verification Build
+# 2. Build untyped combinators & verify core test suites
+cd ../untyped-comb && lake build
+lake env lean UntypedComb/LazyTests.lean
+lake env lean UntypedComb/DAGTests.lean
+lake env lean UntypedComb/Tests.lean
+lake env lean UntypedComb/CombLib/Tests.lean
 
-Running the `NfValidate` module performs full verification, compiling the entire library along with all 1000+ line soundness proofs. This takes significantly longer as Lean must mathematically verify every theorem:
+# 3. Build and run Gentzen sequent-calculus diagnostics
+cd ../seq-embed && lake build && lake exe seq-embed
 
-```bash
-lake build NfValidate
-```
-
-### Updating Lean and Mathlib
-
-Because these projects rely heavily on `mathlib`, keeping your compiler and cache perfectly synced is critical to avoid multi-hour source compilations. Execute the provided shell script at the root to automate this update process across all projects:
-
-```bash
-./update-lean.sh
-```
-
-This script syncs the `lean-toolchain`, fetches the latest `mathlib` commit, downloads pre-compiled binaries via `lake exe cache get`, and runs a full build.
-
-### Hello World: Your First Evaluation
-
-Once the project is built, you can immediately test the topological bounds checker using the interactive REPL:
-
-```bash
-cd parse-strat
+# 4. Build the unified ITP REPL / SMT-LIB auditor & run full automated test suite
+cd ../parse-strat && lake build
 lake env lean Tests/test_suite.lean
 ```
 
-Alternatively, to explore a topological query interactively:
+### Hello World: CLI & Interactive REPL
 
 ```bash
-lake exe parse-strat
-> eval { x | x e x }
-```
+cd parse-strat
 
-_(The engine will natively isolate and analyze the recursive boundaries of this comprehension.)_
+# Evaluate formulas directly (default SC-Bedrock vs strict pure NF)
+lake exe parse-strat --eval "V in V"
+lake exe parse-strat --eval-strict "V in V"
+lake exe parse-strat --eval "{x | ~(x in x)} in {x | ~(x in x)}"
+
+# Launch the 20-tactic interactive theorem prover REPL
+lake exe parse-strat
+```
 
 ---
 
-## Core Modules
+## Core Packages
 
-The repository divides into distinct modules, separating core logical constraints from interactive exploration and bare-metal compilation.
+### Verified Core Modules
 
-### 1. `nf-validate`: The Core Stratification Library
+#### 1. `nf-validate`: Core Stratification Engine & Formal Proofs
+- `NfValidate.lean`: Canonical AST (`Atomic` + `Formula` with `exist`), `EvalConfig`, 3-tier solver (`solveEqualityBFS`, `tarjanSCCZero`, `bellmanFord`), total checkers (`verifyWitness`, `verifyNegativeCycle`), and subsystem classifiers (`satisfiesNFP`, `satisfiesNFI`).
+- `NfValidate/StratificationSoundness.lean`: Kernel-checked soundness and completeness theorems (`certified_stratification_sound`, `certified_strict_sound`, `certified_stratification_complete`, `certified_strict_complete`, `stratification_sound`, `checkStrat_sound`).
 
-An algorithmic syntax checker reducing set theory validation into a geometric shortest-path routing problem. Utilizing a modified Bellman-Ford traversal, it mathematically traps non-terminating logical loops as negative-weight cycles, securing a soundness proof entirely independent of traditional model-theoretic structures.
+#### 2. `parse-strat`: Unified Parser, 20-Tactic ITP REPL & SMT-LIB Auditor
+- `ParseStrat/Parser.lean`: Non-panicking ASCII + Unicode recursive-descent parser with 1-to-1 grammar parity with Rust `monist-parser`.
+- `ParseStrat/ITP.lean` & `Main.lean`: Sound 20-tactic ITP (`intro`, `exact`, `apply`, `split`, `left`, `right`, `destruct`, `rw`/`rewrite`, `refl`, `simp`, `have`, `cut`, `focus_hyp`, `defer`, `stratify`, `elevate`, `collapse_loop`, `sc_cut`, `schonfinkel`, `step`) with 1-to-1 parity with `monist-cli` and `monist-wasm`.
+- `ParseStrat/SmtIngest.lean`: Strict S-expression SMT-LIB v2 parser and certified cross-repo verifier.
 
-### 2. `parse-strat`: The Interactive ITP Sandbox
+#### 3. `seq-embed`: Stratified Gentzen Sequent Calculus Diagnostics
+- `seq-embed/Main.lean`: Deep sequent calculus embedding with right-sequent axioms (`extensionality`, `compR` gated by kernel-decidable `verifyWitness` and freshness `Var.free n_x ∉ freeVars phi`), premise-taking `compL`, propositional cut reductions, and Crabbé Extensionality Collision diagnostics.
 
-A tactile Read-Eval-Print Loop (REPL) environment acting as an Interactive Theorem Prover. It features a monolithic tactic ecosystem (including `intro`, `simp`, `rewrite`, `focus_hyp`, `elevate`, `collapse_loop`) driving a seamless AST-to-DAG compilation pipeline. Users can explore **weak stratification constraints** and instantly parse topological shifts or detect boundaries like Extensionality Collisions in real-time.
+#### 4. `untyped-comb` (Core): Bounded Combinatory Reduction, DAG Sharing & Karp MCM
+- `UntypedComb/{Core,Reduction,DAG,MCM,Fixpoint,Topological}.lean`: SKI/T/U combinator term rewriting, fuel-enforced `lazy_thunk`, hash-consed DAG + explicit cyclic fixpoint graph (`buildCyclicGraph`), Tarjan SCC isolation, Knaster-Tarski `verifySCStability`, and fixed Karp MCM cycle detection (`calculateMinimumCycleMean`, `normalizeWithMCM`).
+- Core Church encodings in `UntypedComb/CombLib/{Booleans,Numerals,Recursion,Lists,SelfModels}.lean`.
 
-### 3. `seq-embed`: The Formal Diagnostic Tool
-
-A deep embedding of Gentzen's Sequent Calculus in Lean that restricts comprehension rules strictly to formulas verified by `nf-validate`. The `reduceCut` engine intentionally forces logical detours through impredicative substitutions (e.g., the Impredicative Singleton or Kuratowski Pair bounds) to mathematically witness normalization breakdowns and graph collapse.
-
-- **Extensionality Collisions**: It verifies Marcel Crabbé's observation that strict global typing destroys substitution closure. By upgrading to **weak stratification**, the engine restores substitution closure but surfaces the **Extensionality Collision**, mathematically proving that classical identity ($x = y$) requires an infinite oracle and otherwise triggers unbounded topological recursion.
-
-### 4. `untyped-comb`: Untyped Combinatory Logic
-
-Constructs a flat, variable-free combinatory execution environment ($S$, $K$, $I$, $U$).
-
-- **Algorithmic T-Weaking**: Synthesizes Forster's $T$-operator ($x \mapsto \iota"x$) as dynamic geometric stabilizers based on the `NfValidate` integer map.
-- **Acyclic Flattening**: Implements Kosaraju's SCC algorithm to single-pass flatten 0-weight equivalence bounds (semantic cycles) efficiently.
-- **Topologically-Guided Reduction**: Uses Karp's Minimum Cycle Mean (MCM) bounds to enforce explicit K-Iteration limits (via `lazy_thunk` bound embedded with Okasaki's suspension limits) safely evaluating paradoxical self-reference by forcing terminal states without stack exhaustion. It strictly injects Buss ptime $\Sigma_1^b$ iteration bounds into the `SC_CUT` runtime to isolate classical domains. Uses Interaction Monoids formalization with Girard's formula (`execute_path_weight`) to algebraically map topological regress.
-
-### 5. `CombLib`: Native Operational Semantics
-
-This untyped execution environment processes advanced, paradox-heavy operations natively without memory exhaustion or dependency on external well-ordering axioms:
-
-- **Recursive Self-Models ($V \in V$)**: Uses the Y-combinator to natively evaluate Quine Atoms ($\Omega = \{\Omega\}$), safely relying on MCM halting bounds to intercept infinite topological recursion.
-- **Choice-Free Cardinal Arithmetic**: Implements Transfinite Calculus (e.g., $|A| + |B|$ and $\aleph_0$) entirely via pure $\lambda \to S, K$ bracket abstraction, dynamically triggering $T$-functor injections to track disjoint union topologies across structural boundaries.
-- **Physical Observables**: Extracts Standard Model empirical metrics (Rest Mass, Resonance) directly from measuring the bounded recursion cost of topological particle knots (`electron_knot`—see the upcoming Speculative Frontier).
-- **Holographic Data Indexing**: Compiles absolute complement queries ($V \setminus A$) into $O(1)$ exclusion-first search algorithms, isolating unresolvable contradictions across distributed data swarms in strictly linear time.
-
-### 6. `ExPrograms`: Native Verification
-
-The repository provides a suite of executable Lean scripts that organically evaluate these bounds in real-time logic loops:
-
-- **The Russell Paradox Evaluator**: Geometrically limits $R \in R$.
-- **Native Transfinite Arithmetic**: Synthesizes $T$-functor mappings natively on $\aleph_0 + \aleph_0$.
-- **Stratified Yoneda Embedding**: Confirms the categorical self-representation natively bounds to $T(F(V))$ without graph collapse, validating Pseudo-Cartesian closure.
-- **Agentic Workflows & Simulation**: Evaluates autonomous logic routing via Sandboxed Loops (`AgenticReflection`), and physically calculates Resonance magnitude collisions via `ColliderSimulation` to avoid uncomputable infinities.
+### Experimental / Quarantined Interface Sketches
+The following exploratory modules in `untyped-comb` are explicitly marked as **EXPERIMENTAL / INTERFACE SKETCH** and are separated from the verified core (see `AUDIT.md` and `prd-nf-sketches.md` §6):
+- `UntypedComb/Categorical.lean`, `UntypedComb/CombLib/YonedaTest.lean`, `UntypedComb/ExPrograms/RelativeAdjunction.lean` (SPE categorical interface sketches without category/functor laws).
+- `UntypedComb/Diagnostic.lean`, `UntypedComb/CombLib/{FregeRussell,Cardinals,Holographic}.lean` (partial/symbolic combinator sketches; note `Holographic.isolateContradictions` executes real Karp MCM detection).
+- `UntypedComb/CombLib/{Observables,Spectrometer,Particles,Accelerator,Agent}.lean` & `UntypedComb/ExPrograms/{ColliderSimulation,AgenticReflection,AgenticPlanning}.lean` (speculative physics/agent simulations).
 
 ---
 

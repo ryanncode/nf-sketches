@@ -1,6 +1,12 @@
 import UntypedComb.Core
 import UntypedComb.CombLib.CausalGraph
 
+/-!
+# EXPERIMENTAL / SPECULATIVE PROTOTYPE
+Exploratory symbolic combinator primitives for collider/agent sketches.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace CombLib.Accelerator
 
 open CombLib.Causal (causal_braid saturated_boundary symmetric_node)

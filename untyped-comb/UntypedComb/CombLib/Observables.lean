@@ -2,6 +2,12 @@ import UntypedComb.Core
 import UntypedComb.MCM
 import UntypedComb.Topological
 
+/-!
+# EXPERIMENTAL / SPECULATIVE PROTOTYPE
+Illustrative AST-depth proxy formulas for physics-inspired observable analogies.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace CombLib.Observables
 
 open UntypedComb

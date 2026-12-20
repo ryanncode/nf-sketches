@@ -6,6 +6,13 @@ import UntypedComb.MCM
 import UntypedComb.CombLib.Booleans
 import UntypedComb.CombLib.Lists
 
+/-!
+# EXPERIMENTAL / PROTOTYPE SKETCH
+`isolateContradictions` runs genuine Karp MCM negative-cycle detection; holographic
+search wrappers (`exclusionIndex`, `SC_CUT` tags) remain symbolic prototypes.
+See `prd-nf-sketches.md` §6.3.
+-/
+
 namespace UntypedComb.CombLib.Holographic
 
 open Comb

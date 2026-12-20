@@ -6,6 +6,12 @@ import UntypedComb.CombLib.Spectrometer
 import UntypedComb.DAG
 import UntypedComb.Translation
 
+/-!
+# EXPERIMENTAL / SPECULATIVE SIMULATION
+Illustrative script printing depth-proxy observables from `Observables`/`Spectrometer`.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 open CombLib.Accelerator
 open CombLib.Observables
 open CombLib.Particles

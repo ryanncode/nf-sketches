@@ -3,6 +3,12 @@ import UntypedComb.CombLib.Observables
 import UntypedComb.CombLib.CausalGraph
 import UntypedComb.CombLib.Accelerator
 
+/-!
+# EXPERIMENTAL / SPECULATIVE PROTOTYPE
+Illustrative graph-spectrometer sketch built over `Observables` depth proxies.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace CombLib.Spectrometer
 
 open CombLib.Observables

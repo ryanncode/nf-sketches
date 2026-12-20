@@ -3,6 +3,12 @@ import UntypedComb.CombLib.Booleans
 import UntypedComb.CombLib.Lists
 import UntypedComb.CombLib.Recursion
 
+/-!
+# EXPERIMENTAL / PROTOTYPE SKETCH
+Early Frege-Russell numeral encodings (contains placeholder `Num1`).
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace UntypedComb.CombLib.FregeRussell
 
 open Comb

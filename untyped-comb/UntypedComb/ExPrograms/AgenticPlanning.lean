@@ -2,6 +2,12 @@ import UntypedComb.CombLib.Agent
 import UntypedComb.CombLib.CausalGraph
 import UntypedComb.DAG
 
+/-!
+# EXPERIMENTAL / SPECULATIVE SIMULATION
+Illustrative planning script using prototype friction constants.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 open CombLib.Agent
 open CombLib.Causal (saturated_boundary)
 open UntypedComb

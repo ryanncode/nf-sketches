@@ -4,6 +4,12 @@ import UntypedComb.CombLib.SelfModels
 import UntypedComb.CombLib.Recursion
 import UntypedComb.Reduction
 
+/-!
+# EXPERIMENTAL / INTERFACE SKETCH
+Exploratory Stratified Yoneda construction using symbolic `Comb.terminal` witnesses.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.2.
+-/
+
 namespace UntypedComb.YonedaTest
 
 open Comb

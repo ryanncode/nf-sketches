@@ -2,6 +2,12 @@ import UntypedComb.Core
 import UntypedComb.CombLib.CausalGraph
 import UntypedComb.CombLib.Accelerator
 
+/-!
+# EXPERIMENTAL / SPECULATIVE PROTOTYPE
+Exploratory agentic-reflection combinator sketches.
+Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+-/
+
 namespace CombLib.Agent
 
 open CombLib.Causal (causal_braid symmetric_node)
