@@ -1,4 +1,5 @@
 import NfValidate
+import ParseStrat.Parser
 import ParseStrat.ITP
 import ParseStrat.SmtIngest
 

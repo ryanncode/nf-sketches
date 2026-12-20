@@ -42,6 +42,7 @@ partial def hashAST : List Formula → UInt64 → UInt64
   | Formula.disj p q :: rest, acc => hashAST (p :: q :: rest) (acc + 4)
   | Formula.impl p q :: rest, acc => hashAST (p :: q :: rest) (acc + 5)
   | Formula.univ _ _ p :: rest, acc => hashAST (p :: rest) (acc + 6)
+  | Formula.exist _ _ p :: rest, acc => hashAST (p :: rest) (acc + 8)
   | Formula.comp _ _ p :: rest, acc => hashAST (p :: rest) (acc + 7)
 
 def forceAST (f : Formula) : UInt64 :=

@@ -1,38 +1,31 @@
 import Init.Data.List.Basic
+import Std.Data.HashMap
 import Lean
 
 open Lean
 
-
 /-!
-# NF Validate: Core Syntax and Evaluation Pipeline
+# NF Validate: Core Syntax, O(V+E) Solver, and Certified Stratification Pipeline
 
-This module implements the core AST and evaluation engine for validating the stratification
-of formulas in Quine's New Foundations (NF).
-
-A key architectural decision is the bifurcation of the Abstract Syntax Tree (AST) into
-dedicated atomic and compound types. This frames our functional programming choices as a
-direct response to the limitations of classical Natural Deduction, separating the
-targeted set theory constraints (which require geometric validation) from standard
-first-order logical mechanics.
+This module implements the core AST, canonical weak-stratification constraint
+extraction (with optional Strongly Cantorian constant support), an O(V+E)
+equality-graph potential solver + Tarjan/Kahn DAG fast-path + Bellman-Ford
+fallback, and total decidable witness/cycle checkers (`verifyWitness`,
+`verifyNegativeCycle`) certified in `NfValidate.StratificationSoundness`.
 -/
 
 inductive Var where
   | free : String → Var
   | bound : Nat → Var
-  deriving Repr, DecidableEq, ToJson, FromJson
+  deriving Repr, DecidableEq, Hashable, ToJson, FromJson
+
+instance : Inhabited Var where
+  default := Var.free ""
 
 --------------------------------------------------------------------------------
 -- 1. ABSTRACT SYNTAX TREE (AST)
 --------------------------------------------------------------------------------
--- Defines the structure of logical formulas in our language.
 
-/--
-The `Atomic` type isolates the foundational relations of set theory: equality and membership.
-By separating these into a dedicated type, we establish a structural boundary that allows
-the constraint generation engine to focus exclusively on the targeted set theory constraints
-that dictate type levels, distinct from the broader boolean logic.
--/
 inductive Atomic where
   | lt : Var → Var → Atomic
   | eq : Var → Var → Atomic
@@ -41,17 +34,9 @@ inductive Atomic where
   | qproj1 : Var → Var → Atomic      -- z = π_1(p)
   | qproj2 : Var → Var → Atomic      -- z = π_2(p)
   | app : Var → Var → Var → Atomic   -- z = u(v)
-  | lam : Var → Var → Var → Atomic   -- z = \lambda x. t
+  | lam : Var → Var → Var → Atomic   -- z = λx. t
   deriving Repr, DecidableEq, ToJson, FromJson
 
-/--
-The `Formula` type represents the compound logical structure.
-It wraps the `Atomic` relations and defines the standard first-order mechanics (negation,
-conjunction, disjunction, implication, and universal quantification). This bifurcation
-from the atomic constraints enables the evaluation pipeline to process logical branching
-(like DNF conversion) independently of the geometric bounds checking, addressing the
-limitations of classical Natural Deduction when dealing with stratification.
--/
 inductive Formula where
   | atom : Atomic → Formula
   | neg : Formula → Formula
@@ -59,6 +44,7 @@ inductive Formula where
   | disj : Formula → Formula → Formula
   | impl : Formula → Formula → Formula
   | univ : Nat → String → Formula → Formula
+  | exist : Nat → String → Formula → Formula
   | comp : Nat → String → Formula → Formula
   deriving Repr, DecidableEq, ToJson, FromJson
 
@@ -67,13 +53,45 @@ def Formula.eq (x y : Var) : Formula := Formula.atom (Atomic.eq x y)
 def Formula.mem (x y : Var) : Formula := Formula.atom (Atomic.mem x y)
 
 --------------------------------------------------------------------------------
--- 2. CONSTRAINT GENERATION
+-- 2. EVALUATION CONFIG (HYBRID SC BEDROCK / UNIVERSAL SET CONSTANT POLICY)
 --------------------------------------------------------------------------------
--- Converts atomic formulas into numerical constraints for the Bellman-Ford graph.
--- Crucially, these constraints are tagged with their lexical scope (binding depth),
--- allowing the evaluation engine to partition the constraint graph by scope.
--- This partitioning formally implements Weak Stratification, isolating
--- disjoint logical subformulas from interfering with one another's type assignments.
+
+/--
+Configuration controlling Strongly Cantorian (SC) constant neutralization.
+- `EvalConfig.strict`: Pure Quine weak stratification (no SC exemptions).
+- `EvalConfig.default`: Pre-registers Universal Set constant `"V"` outside
+  comprehensions (`inComp = false`). Undeclared variables (e.g. `x ∈ x`) and
+  all comprehension interiors (`{x | ...}`) remain strictly stratified.
+-/
+structure EvalConfig where
+  enableSCBedrock : Bool := true
+  scConstants : List String := ["V"]
+  deriving Repr, DecidableEq, ToJson, FromJson
+
+def EvalConfig.strict : EvalConfig :=
+  { enableSCBedrock := false, scConstants := [] }
+
+def EvalConfig.default : EvalConfig :=
+  { enableSCBedrock := true, scConstants := ["V"] }
+
+def EvalConfig.withSCConstants (consts : List String) : EvalConfig :=
+  { enableSCBedrock := true, scConstants := consts }
+
+def isSCVar (cfg : EvalConfig) : Var → Bool
+  | Var.free s => cfg.scConstants.contains s
+  | Var.bound _ => false
+
+/--
+An atomic membership `x ∈ y` is SC-neutralized iff SC bedrock is enabled,
+we are strictly outside a set comprehension (`!inComp`), and at least one
+endpoint is a declared free SC/Universal constant.
+-/
+def isSCNeutralized (cfg : EvalConfig) (inComp : Bool) (x y : Var) : Bool :=
+  cfg.enableSCBedrock && !inComp && (isSCVar cfg x || isSCVar cfg y)
+
+--------------------------------------------------------------------------------
+-- 3. CANONICAL CONSTRAINT GENERATION (STRICT CONJUNCTIVE WEAK STRATIFICATION)
+--------------------------------------------------------------------------------
 
 abbrev ScopedVar := Var × Nat
 
@@ -81,51 +99,77 @@ structure Constraint where
   v1 : ScopedVar
   v2 : ScopedVar
   diff : Int
-  directed : Bool := false -- If true, only generates a single directional edge
+  directed : Bool := false -- If true, generates only v1 -> v2 (weight diff)
   deriving Repr, DecidableEq, ToJson, FromJson
 
-def extractConstraintsAux (scope : Nat) : Formula → List Constraint
-  | Formula.atom (Atomic.lt x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := -1, directed := true }]
-  | Formula.atom (Atomic.eq x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := 0 }]
-  | Formula.atom (Atomic.mem x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
+/--
+Canonical constraint extraction across all subformulas (no DNF disjunct
+dropping). Edge `u -> v` with weight `w` encodes `d[v] ≤ d[u] + w`:
+- `x = y`        : `x ↔ y (0)`                     (`d[x] = d[y]`)
+- `x ∈ y`        : `x → y (+1), y → x (-1)`        (`d[y] = d[x] + 1`, unless SC-neutralized)
+- `x < y`        : `y → x (-1)` directed           (`d[x] ≤ d[y] - 1`)
+- `qpair(p,x,y)` : `p ↔ x (0), p ↔ y (0)`          (`d[p] = d[x] = d[y]`)
+- `qproj1(z,p)`  : `z ↔ p (0)`                     (`d[z] = d[p]`)
+- `qproj2(z,p)`  : `z ↔ p (0)`                     (`d[z] = d[p]`)
+- `app(z,u,v)`   : `v ↔ z (0), v → u (+1)` dir     (`d[z] = d[v], d[u] ≤ d[v] + 1`)
+- `lam(z,x,t)`   : `x ↔ t (0), x → z (+1)` dir     (`d[t] = d[x], d[z] ≤ d[x] + 1`)
+-/
+def extractConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (scope : Nat) : Formula → List Constraint
+  | Formula.atom (Atomic.lt x y) =>
+      [{ v1 := (y, scope), v2 := (x, scope), diff := -1, directed := true }]
+  | Formula.atom (Atomic.eq x y) =>
+      [{ v1 := (x, scope), v2 := (y, scope), diff := 0, directed := false }]
+  | Formula.atom (Atomic.mem x y) =>
+      if isSCNeutralized cfg inComp x y then []
+      else [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
   | Formula.atom (Atomic.qpair p x y) =>
-      -- p = <x, y>_Q. Quine pairs are homogeneous, so p, x, and y are all at the same type level.
-      -- To avoid bidirectional cycles that would ruin DAG flattening, we establish directed 0-weight edges
-      -- from the components to the pair.
-      [{ v1 := (x, scope), v2 := (p, scope), diff := 0, directed := true },
-       { v1 := (y, scope), v2 := (p, scope), diff := 0, directed := true }]
+      [{ v1 := (p, scope), v2 := (x, scope), diff := 0, directed := false },
+       { v1 := (p, scope), v2 := (y, scope), diff := 0, directed := false }]
   | Formula.atom (Atomic.qproj1 z p) =>
-      -- z = π_1(p). Directed 0-weight edge from p to z.
-      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
+      [{ v1 := (z, scope), v2 := (p, scope), diff := 0, directed := false }]
   | Formula.atom (Atomic.qproj2 z p) =>
-      -- z = π_2(p). Directed 0-weight edge from p to z.
-      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
+      [{ v1 := (z, scope), v2 := (p, scope), diff := 0, directed := false }]
   | Formula.atom (Atomic.app z u v) =>
-      -- z = u(v)
-      -- For U(V) at type n, generate a 0-weight edge between vertex U(V) and vertex V.
-      -- For the application rule (U at n+1, V at n), insert a directed edge from V to U with a weight of 1.
-      [{ v1 := (v, scope), v2 := (z, scope), diff := 0 },
+      [{ v1 := (v, scope), v2 := (z, scope), diff := 0, directed := false },
        { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
   | Formula.atom (Atomic.lam z x t) =>
-      -- z = \lambda x. t
-      -- For \lambda x.T at type n, generate a 0-weight edge between vertex x and vertex T.
-      -- For the abstraction rule (\lambda x.T at n, x at n-1), insert a directed edge from x to the composite vertex \lambda x.T with a weight of 1.
-      [{ v1 := (x, scope), v2 := (t, scope), diff := 0 },
+      [{ v1 := (x, scope), v2 := (t, scope), diff := 0, directed := false },
        { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
-  | Formula.neg p => extractConstraintsAux scope p
-  | Formula.conj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.disj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.impl p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.univ n _ p => extractConstraintsAux n p
-  | Formula.comp n _ p => extractConstraintsAux n p
+  | Formula.neg p => extractConstraintsWithSC cfg inComp scope p
+  | Formula.conj p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
+  | Formula.disj p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
+  | Formula.impl p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
+  | Formula.univ n _ p => extractConstraintsWithSC cfg inComp n p
+  | Formula.exist n _ p => extractConstraintsWithSC cfg inComp n p
+  | Formula.comp n _ p => extractConstraintsWithSC cfg true n p
+
+def extractConstraintsAux (scope : Nat) (f : Formula) : List Constraint :=
+  extractConstraintsWithSC EvalConfig.strict false scope f
 
 def extractConstraints (f : Formula) : List Constraint :=
   extractConstraintsAux 0 f
 
+def varNamePlain : Var → String
+  | Var.free s => s
+  | Var.bound n => s!"b{n}"
+
+def extractSCActions (cfg : EvalConfig) (inComp : Bool) (scope : Nat) : Formula → List String
+  | Formula.atom (Atomic.mem x y) =>
+      if isSCNeutralized cfg inComp x y then
+        [s!"Neutralized SC membership {varNamePlain x} ∈ {varNamePlain y} at scope {scope}"]
+      else []
+  | Formula.atom _ => []
+  | Formula.neg p => extractSCActions cfg inComp scope p
+  | Formula.conj p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
+  | Formula.disj p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
+  | Formula.impl p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
+  | Formula.univ n _ p => extractSCActions cfg inComp n p
+  | Formula.exist n _ p => extractSCActions cfg inComp n p
+  | Formula.comp n _ p => extractSCActions cfg true n p
+
 --------------------------------------------------------------------------------
--- 3. GRAPH REPRESENTATION
+-- 4. GRAPH REPRESENTATION
 --------------------------------------------------------------------------------
--- Defines the directed edges and weights for the constraint graph.
 
 structure Edge where
   src : ScopedVar
@@ -153,11 +197,29 @@ def nub {α : Type} [DecidableEq α] (l : List α) : List α :=
 def getVars (cs : List Constraint) : List ScopedVar :=
   nub (getVarsAux cs)
 
+def getFormulaVarsAux (scope : Nat) : Formula → List ScopedVar
+  | Formula.atom (Atomic.lt x y) => [(x, scope), (y, scope)]
+  | Formula.atom (Atomic.eq x y) => [(x, scope), (y, scope)]
+  | Formula.atom (Atomic.mem x y) => [(x, scope), (y, scope)]
+  | Formula.atom (Atomic.qpair p x y) => [(p, scope), (x, scope), (y, scope)]
+  | Formula.atom (Atomic.qproj1 z p) => [(z, scope), (p, scope)]
+  | Formula.atom (Atomic.qproj2 z p) => [(z, scope), (p, scope)]
+  | Formula.atom (Atomic.app z u v) => [(z, scope), (u, scope), (v, scope)]
+  | Formula.atom (Atomic.lam z x t) => [(z, scope), (x, scope), (t, scope)]
+  | Formula.neg p => getFormulaVarsAux scope p
+  | Formula.conj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
+  | Formula.disj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
+  | Formula.impl p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
+  | Formula.univ n _ p => getFormulaVarsAux n p
+  | Formula.exist n _ p => getFormulaVarsAux n p
+  | Formula.comp n _ p => getFormulaVarsAux n p
+
+def getFormulaVars (f : Formula) : List ScopedVar :=
+  nub (getFormulaVarsAux 0 f)
+
 --------------------------------------------------------------------------------
--- 4. BELLMAN-FORD ALGORITHM (CYCLE DETECTION)
+-- 5. REFERENCE BELLMAN-FORD PRIMITIVES (USED BY INVARIANT & K-BOUND PROOFS)
 --------------------------------------------------------------------------------
--- The core engine for checking stratifiability. Evaluates sets of constraints
--- simultaneously by searching for negative weight cycles in a directed graph.
 
 def lookup (l : List (ScopedVar × Int)) (k : ScopedVar) : Int :=
   match l with
@@ -184,16 +246,13 @@ def relaxEdges (edges : List Edge) (dist : List (ScopedVar × Int)) (pred : List
   edges.foldl (fun (accD, accP, changed) e =>
     let du := lookup accD e.src
     let dv := lookup accD e.dst
-    -- If moving through the edge provides a shorter path (lower type level requirement)
     if du + e.weight < dv then
-      -- Relax the edge, record the new distance, and track the predecessor for cycle reconstruction
       (update accD e.dst (du + e.weight), updatePred accP e.dst e.src, true)
     else
       (accD, accP, changed)
   ) (dist, pred, false)
 
 def getCycleForward (pred : List (ScopedVar × ScopedVar)) (start : ScopedVar) (n : Nat) : List ScopedVar :=
-  -- Trace backwards through the predecessor map `n` times to guarantee we land inside the cycle
   let rec goUp (curr : ScopedVar) (steps : Nat) : ScopedVar :=
     match steps with
     | 0 => curr
@@ -202,12 +261,11 @@ def getCycleForward (pred : List (ScopedVar × ScopedVar)) (start : ScopedVar) (
                | none => curr
   let cycleStart := goUp start n
 
-  -- From the guaranteed cycle node, trace backwards again until we hit a node we've already seen
   let rec collect (curr : ScopedVar) (acc : List ScopedVar) (fuel : Nat) : List ScopedVar :=
     match fuel with
     | 0 => curr :: acc
     | f + 1 =>
-      if acc.contains curr then curr :: acc -- We've completed the loop
+      if acc.contains curr then curr :: acc
       else match lookupPred pred curr with
            | some p => collect p (curr :: acc) f
            | none => curr :: acc
@@ -215,127 +273,152 @@ def getCycleForward (pred : List (ScopedVar × ScopedVar)) (start : ScopedVar) (
   collect cycleStart [] n
 
 --------------------------------------------------------------------------------
--- 5. EVALUATION PIPELINE & DNF CONVERSION
+-- 6. FAST O(V+E) GRAPH ALGORITHMS (ARRAY + HASHMAP BACKED)
 --------------------------------------------------------------------------------
--- Orchestrates the translation of full syntax trees into parallelizable branches
--- of simple constraints, evaluating each for stratifiability.
+
+abbrev StratificationWitness := List (Nat × List (Var × Int))
 
 inductive StratificationResult where
-  | success (witness : List (Nat × List (Var × Int)))
+  | success (witness : StratificationWitness)
   | failure (cycle : List ScopedVar) (edges : List Edge)
+  deriving Repr, DecidableEq
 
-def getFormulaVarsAux (scope : Nat) : Formula → List ScopedVar
-  | Formula.atom (Atomic.lt x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.eq x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.mem x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.qpair p x y) => [(p, scope), (x, scope), (y, scope)]
-  | Formula.atom (Atomic.qproj1 z p) => [(z, scope), (p, scope)]
-  | Formula.atom (Atomic.qproj2 z p) => [(z, scope), (p, scope)]
-  | Formula.atom (Atomic.app z u v) => [(z, scope), (u, scope), (v, scope)]
-  | Formula.atom (Atomic.lam z x t) => [(z, scope), (x, scope), (t, scope)]
-  | Formula.neg p => getFormulaVarsAux scope p
-  | Formula.conj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.disj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.impl p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.univ n _ p => getFormulaVarsAux n p
-  | Formula.comp n _ p => getFormulaVarsAux n p
+/--
+Certified stratification output guaranteed by total kernel-verified checkers:
+- `valid w`: `verifyWitness w edges = true`
+- `invalid cyc`: `verifyNegativeCycle cyc edges = true`
+-/
+inductive StratCert where
+  | valid (witness : StratificationWitness)
+  | invalid (cycle : List Edge)
+  | uncertified (msg : String)
+  deriving Repr, DecidableEq
 
-def getFormulaVars (f : Formula) : List ScopedVar :=
-  nub (getFormulaVarsAux 0 f)
+def lookupScope (w : StratificationWitness) (scope : Nat) : List (Var × Int) :=
+  match w with
+  | [] => []
+  | (s, l) :: xs => if scope == s then l else lookupScope xs scope
 
-def lookupNat (l : List (ScopedVar × Nat)) (k : ScopedVar) : Nat :=
+def lookupVarWeight (l : List (Var × Int)) (v : Var) : Int :=
   match l with
   | [] => 0
-  | (k', v) :: xs => if k == k' then v else lookupNat xs k
+  | (v', weight) :: xs => if v == v' then weight else lookupVarWeight xs v
 
-def updateNat (l : List (ScopedVar × Nat)) (k : ScopedVar) (v : Nat) : List (ScopedVar × Nat) :=
-  match l with
-  | [] => [(k, v)]
-  | (k', v') :: xs => if k == k' then (k, v) :: xs else (k', v') :: updateNat xs k v
+def lookupWitness (w : StratificationWitness) (v : ScopedVar) : Int :=
+  lookupVarWeight (lookupScope w v.2) v.1
 
-def computeInDegrees (vars : List ScopedVar) (edges : List Edge) : List (ScopedVar × Nat) :=
-  let init := vars.map (fun v => (v, 0))
-  edges.foldl (fun acc e =>
-    let currentIn := lookupNat acc e.dst
-    updateNat acc e.dst (currentIn + 1)
-  ) init
+--------------------------------------------------------------------------------
+-- 6.1 TOTAL KERNEL-DECIDABLE WITNESS & NEGATIVE CYCLE CHECKERS
+--------------------------------------------------------------------------------
 
-def topologicalSort (vars : List ScopedVar) (edges : List Edge) : Option (List ScopedVar) :=
-  let inDegrees := computeInDegrees vars edges
-  let initQueue := inDegrees.filter (fun p => p.2 == 0) |>.map (·.1)
+def edgeWeightSum : List Edge → Int
+  | [] => 0
+  | e :: es => e.weight + edgeWeightSum es
 
-  let rec loop (fuel : Nat) (queue : List ScopedVar) (inDegs : List (ScopedVar × Nat)) (sorted : List ScopedVar) : List ScopedVar :=
-    match fuel with
-    | 0 => sorted.reverse
-    | f + 1 =>
-        match queue with
-        | [] => sorted.reverse
-        | u :: qs =>
-            let outgoing := edges.filter (fun e => e.src == u)
-            let (newQueue, newInDegs) := outgoing.foldl (fun (q, degs) e =>
-              let v := e.dst
-              let deg := lookupNat degs v
-              let nextDeg := deg - 1
-              let degs' := updateNat degs v nextDeg
-              if nextDeg == 0 then
-                (v :: q, degs')
-              else
-                (q, degs')
-            ) (qs, inDegs)
-            loop f newQueue newInDegs (u :: sorted)
+def isEdgeChainFrom (curr target : ScopedVar) : List Edge → Bool
+  | [] => curr == target
+  | e :: es => e.src == curr && isEdgeChainFrom e.dst target es
 
-  let sorted := loop vars.length initQueue inDegrees []
-  if sorted.length == vars.length then
-    some sorted
-  else
-    none
+/-- Total O(E) checker: every edge satisfies `d[dst] - d[src] ≤ weight`. -/
+def verifyEdge (lookupFn : ScopedVar → Int) (e : Edge) : Bool :=
+  decide (lookupFn e.dst - lookupFn e.src ≤ e.weight)
 
-def getZeroEdges (edges : List Edge) : List Edge :=
-  edges.filter (fun e => e.weight == 0)
+def verifyGraph (lookupFn : ScopedVar → Int) (edges : List Edge) : Bool :=
+  edges.all (verifyEdge lookupFn)
 
-partial def dfs1 (u : ScopedVar) (edges : List Edge) (visited : List ScopedVar) (stack : List ScopedVar) : List ScopedVar × List ScopedVar :=
-  if visited.contains u then
-    (visited, stack)
-  else
-    let visited' := u :: visited
-    let outgoing := edges.filter (fun e => e.src == u)
-    let (visited'', stack') := outgoing.foldl (fun (v_acc, s_acc) e =>
-      dfs1 e.dst edges v_acc s_acc
-    ) (visited', stack)
-    (visited'', u :: stack')
+def verifyWitness (w : StratificationWitness) (edges : List Edge) : Bool :=
+  verifyGraph (lookupWitness w) edges
 
-def computeFinishOrder (vars : List ScopedVar) (edges : List Edge) : List ScopedVar :=
-  let (_, stack) := vars.foldl (fun (v_acc, s_acc) u =>
-    dfs1 u edges v_acc s_acc
-  ) ([], [])
-  stack
+/-- Total checker: `cyc` is a non-empty closed walk of edges in `graphEdges` with total weight < 0. -/
+def verifyNegativeCycle (cyc : List Edge) (graphEdges : List Edge) : Bool :=
+  match cyc with
+  | [] => false
+  | e :: _ =>
+    cyc.all (fun edge => graphEdges.contains edge) &&
+    isEdgeChainFrom e.src e.src cyc &&
+    decide (edgeWeightSum cyc < 0)
 
-def reverseEdges (edges : List Edge) : List Edge :=
-  edges.map (fun e => { e with src := e.dst, dst := e.src })
+--------------------------------------------------------------------------------
+-- 6.2 FAST O(V+E) TARJAN SCC (0-WEIGHT EDGES) & KAHN TOPO SORT
+--------------------------------------------------------------------------------
 
-partial def dfs2 (u : ScopedVar) (edges : List Edge) (visited : List ScopedVar) (scc : List ScopedVar) : List ScopedVar × List ScopedVar :=
-  if visited.contains u then
-    (visited, scc)
-  else
-    let visited' := u :: visited
-    let outgoing := edges.filter (fun e => e.src == u)
-    let (visited'', scc') := outgoing.foldl (fun (v_acc, scc_acc) e =>
-      dfs2 e.dst edges v_acc scc_acc
-    ) (visited', u :: scc)
-    (visited'', scc')
+private def indexVars (vars : List ScopedVar) : Array ScopedVar × Std.HashMap ScopedVar Nat :=
+  let arr := vars.toArray
+  let map := Id.run do
+    let mut m : Std.HashMap ScopedVar Nat := {}
+    for i in [:arr.size] do
+      m := m.insert arr[i]! i
+    return m
+  (arr, map)
 
+/-- O(V+E) Tarjan SCC on 0-weight edges using Array + HashMap. -/
+def tarjanSCCZero (vars : List ScopedVar) (edges : List Edge) : List (List ScopedVar) := Id.run do
+  let (varArr, varMap) := indexVars vars
+  let n := varArr.size
+  if n == 0 then return []
+
+  let mut adj : Array (Array Nat) := Array.replicate n #[]
+  for e in edges do
+    if e.weight == 0 then
+      if let (some u, some v) := (varMap[e.src]?, varMap[e.dst]?) then
+        adj := adj.set! u (adj[u]!.push v)
+
+  let mut dfn : Array Nat := Array.replicate n 0
+  let mut low : Array Nat := Array.replicate n 0
+  let mut onStack : Array Bool := Array.replicate n false
+  let mut tarjanStack : Array Nat := #[]
+  let mut timer : Nat := 1
+  let mut sccs : List (List ScopedVar) := []
+
+  -- Iterative Tarjan DFS to guarantee termination and avoid stack overflow
+  for start in [:n] do
+    if dfn[start]! == 0 then
+      -- Call stack frames: (node, nextNeighborIdx)
+      let mut callStack : Array (Nat × Nat) := #[(start, 0)]
+      dfn := dfn.set! start timer
+      low := low.set! start timer
+      timer := timer + 1
+      tarjanStack := tarjanStack.push start
+      onStack := onStack.set! start true
+
+      while !callStack.isEmpty do
+        let (u, ni) := callStack.back!
+        let neighbors := adj[u]!
+        if ni < neighbors.size then
+          callStack := callStack.set! (callStack.size - 1) (u, ni + 1)
+          let v := neighbors[ni]!
+          if dfn[v]! == 0 then
+            dfn := dfn.set! v timer
+            low := low.set! v timer
+            timer := timer + 1
+            tarjanStack := tarjanStack.push v
+            onStack := onStack.set! v true
+            callStack := callStack.push (v, 0)
+          else if onStack[v]! then
+            if dfn[v]! < low[u]! then
+              low := low.set! u dfn[v]!
+        else
+          callStack := callStack.pop
+          if !callStack.isEmpty then
+            let (p, _) := callStack.back!
+            if low[u]! < low[p]! then
+              low := low.set! p low[u]!
+          if low[u]! == dfn[u]! then
+            let mut comp : List ScopedVar := []
+            let mut done := false
+            while !done && !tarjanStack.isEmpty do
+              let w := tarjanStack.back!
+              tarjanStack := tarjanStack.pop
+              onStack := onStack.set! w false
+              comp := varArr[w]! :: comp
+              if w == u then done := true
+            sccs := comp :: sccs
+
+  return sccs
+
+/-- Backwards-compatible alias for `tarjanSCCZero`. -/
 def kosarajuSCC (vars : List ScopedVar) (edges : List Edge) : List (List ScopedVar) :=
-  let zeroEdges := getZeroEdges edges
-  let finishOrder := computeFinishOrder vars zeroEdges
-  let revZeroEdges := reverseEdges zeroEdges
-  let (_, sccs) := finishOrder.foldl (fun (visited, sccs_acc) u =>
-    if visited.contains u then
-      (visited, sccs_acc)
-    else
-      let (visited', scc) := dfs2 u revZeroEdges visited []
-      (visited', scc :: sccs_acc)
-  ) ([], [])
-  sccs
+  tarjanSCCZero vars edges
 
 def getRepresentative (u : ScopedVar) (sccs : List (List ScopedVar)) : ScopedVar :=
   match sccs.find? (fun scc => scc.contains u) with
@@ -344,94 +427,273 @@ def getRepresentative (u : ScopedVar) (sccs : List (List ScopedVar)) : ScopedVar
                 | none => u
   | none => u
 
-def contractVars (vars : List ScopedVar) (sccs : List (List ScopedVar)) : List ScopedVar :=
-  nub (vars.map (fun u => getRepresentative u sccs))
+--------------------------------------------------------------------------------
+-- 6.3 FAST PATH 1: O(V+E) BFS POTENTIAL SOLVER FOR EQUALITY GRAPHS (PURE NF)
+--------------------------------------------------------------------------------
 
-def contractEdges (edges : List Edge) (sccs : List (List ScopedVar)) : List Edge :=
-  let mapped := edges.map (fun e => { e with src := getRepresentative e.src sccs, dst := getRepresentative e.dst sccs })
-  mapped.filter (fun e => e.src != e.dst || e.weight != 0)
+/--
+Solves a bidirectional equality-constraint graph (where every edge `u -> v` of
+weight `w` has inverse `v -> u` of weight `-w`) in O(V+E) time via BFS.
+Returns either a satisfying distance assignment or an exact closed negative-weight
+cycle `List Edge` extracted via BFS-tree LCA.
+-/
+def solveEqualityBFS (vars : List ScopedVar) (edges : List Edge) :
+    Except (List ScopedVar × List Edge) (List (ScopedVar × Int)) := Id.run do
+  let (varArr, varMap) := indexVars vars
+  let n := varArr.size
+  if n == 0 then return Except.ok []
 
-def expandDistances (dist : List (ScopedVar × Int)) (sccs : List (List ScopedVar)) : List (ScopedVar × Int) :=
-  sccs.foldl (fun acc scc =>
-    match scc.head? with
-    | some rep =>
-        match dist.find? (fun p => p.1 == rep) with
-        | some (_, d) => acc ++ scc.map (fun u => (u, d))
-        | none => acc ++ scc.map (fun u => (u, 0))
-    | none => acc
-  ) []
+  let mut adj : Array (Array (Nat × Int)) := Array.replicate n #[]
+  for e in edges do
+    if let (some u, some v) := (varMap[e.src]?, varMap[e.dst]?) then
+      -- Direct self-loop check
+      if u == v && e.weight < 0 then
+        let cyc := [e]
+        return Except.error ([e.src, e.dst], cyc)
+      adj := adj.set! u (adj[u]!.push (v, e.weight))
 
-def dagShortestPath (vars : List ScopedVar) (edges : List Edge) (sorted : List ScopedVar) : List (ScopedVar × Int) :=
-  let initialDist : List (ScopedVar × Int) := vars.map (fun v => (v, (0 : Int)))
-  sorted.foldl (fun dist u =>
-    let outgoing := edges.filter (fun e => e.src == u)
-    outgoing.foldl (fun d e =>
-      let du := lookup d u
-      let dv := lookup d e.dst
-      if du + e.weight < dv then
-        update d e.dst (du + e.weight)
-      else
-        d
-    ) dist
-  ) initialDist
+  let mut visited : Array Bool := Array.replicate n false
+  let mut dist : Array Int := Array.replicate n 0
+  let mut depth : Array Nat := Array.replicate n 0
+  let mut parent : Array (Option (Nat × Int)) := Array.replicate n none
 
-def evaluateClause (vars : List ScopedVar) (constraints : List Constraint) : Except (List ScopedVar × List Edge) (List (ScopedVar × Int)) :=
+  for root in [:n] do
+    if !visited[root]! then
+      visited := visited.set! root true
+      dist := dist.set! root 0
+      depth := depth.set! root 0
+      let mut queue : Array Nat := #[root]
+      let mut qHead : Nat := 0
+
+      while qHead < queue.size do
+        let u := queue[qHead]!
+        qHead := qHead + 1
+        let du := dist[u]!
+        for (v, w) in adj[u]! do
+          if !visited[v]! then
+            visited := visited.set! v true
+            dist := dist.set! v (du + w)
+            depth := depth.set! v (depth[u]! + 1)
+            parent := parent.set! v (some (u, w))
+            queue := queue.push v
+          else if dist[v]! != du + w then
+            -- Reconstruct exact simple cycle via BFS-tree LCA:
+            -- Walk v -> ... -> lca (reverse tree edges) ++ lca -> ... -> u (forward tree edges) ++ (u -> v, w)
+            let mut a := v
+            let mut b := u
+            let mut upFromV : List Edge := []
+            let mut downToU : List Edge := []
+            let mut fuel := n + 2
+            while a != b && fuel > 0 do
+              fuel := fuel - 1
+              if depth[a]! >= depth[b]! then
+                match parent[a]! with
+                | some (pa, wa) =>
+                    upFromV := upFromV ++ [{ src := varArr[a]!, dst := varArr[pa]!, weight := -wa }]
+                    a := pa
+                | none => fuel := 0
+              else
+                match parent[b]! with
+                | some (pb, wb) =>
+                    downToU := { src := varArr[pb]!, dst := varArr[b]!, weight := wb } :: downToU
+                    b := pb
+                | none => fuel := 0
+            let closingEdge : Edge := { src := varArr[u]!, dst := varArr[v]!, weight := w }
+            let rawCycle : List Edge := upFromV ++ downToU ++ [closingEdge]
+            let finalCycle : List Edge :=
+              if edgeWeightSum rawCycle < 0 then
+                rawCycle
+              else
+                (rawCycle.reverse).map (fun e => { src := e.dst, dst := e.src, weight := -e.weight })
+            let verts : List ScopedVar :=
+              match finalCycle with
+              | [] => []
+              | e0 :: _ => finalCycle.map (·.src) ++ [e0.src]
+            return Except.error (verts, finalCycle)
+
+  let mut out : List (ScopedVar × Int) := []
+  for i in [:n] do
+    out := (varArr[i]!, dist[i]!) :: out
+  return Except.ok out.reverse
+
+--------------------------------------------------------------------------------
+-- 6.4 FAST PATH 2 (TARJAN + KAHN DAG) & BELLMAN-FORD FALLBACK
+--------------------------------------------------------------------------------
+
+/-- O(V+E) Tarjan SCC contraction + Kahn DAG shortest path, with Bellman-Ford fallback. -/
+def solveGeneralGraph (vars : List ScopedVar) (edges : List Edge) :
+    Except (List ScopedVar × List Edge) (List (ScopedVar × Int)) := Id.run do
+  let (varArr, varMap) := indexVars vars
+  let n := varArr.size
+  if n == 0 then return Except.ok []
+
+  -- Index edges
+  let mut idxEdges : Array (Nat × Nat × Int) := #[]
+  for e in edges do
+    if let (some u, some v) := (varMap[e.src]?, varMap[e.dst]?) then
+      idxEdges := idxEdges.push (u, v, e.weight)
+
+  -- Fast Path 2: Contract 0-weight SCCs via Tarjan and attempt Kahn's DAG shortest path
+  let sccs := tarjanSCCZero vars edges
+  let numC := sccs.length
+  let mut compOf : Array Nat := Array.replicate n 0
+  let mut ci := 0
+  for scc in sccs do
+    for sv in scc do
+      if let some u := varMap[sv]? then
+        compOf := compOf.set! u ci
+    ci := ci + 1
+
+  let mut cAdj : Array (Array (Nat × Int)) := Array.replicate numC #[]
+  let mut inDeg : Array Nat := Array.replicate numC 0
+  let mut hasSelfNeg := false
+  let mut selfNegEdge : Option Edge := none
+
+  for (u, v, w) in idxEdges do
+    let cu := compOf[u]!
+    let cv := compOf[v]!
+    if cu == cv then
+      if w < 0 then
+        hasSelfNeg := true
+        selfNegEdge := some { src := varArr[u]!, dst := varArr[v]!, weight := w }
+    else
+      cAdj := cAdj.set! cu (cAdj[cu]!.push (cv, w))
+      inDeg := inDeg.set! cv (inDeg[cv]! + 1)
+
+  if !hasSelfNeg then
+    let mut q : Array Nat := #[]
+    for c in [:numC] do
+      if inDeg[c]! == 0 then
+        q := q.push c
+    let mut qHead := 0
+    let mut order : Array Nat := #[]
+    while qHead < q.size do
+      let u := q[qHead]!
+      qHead := qHead + 1
+      order := order.push u
+      for (v, _) in cAdj[u]! do
+        let nd := inDeg[v]! - 1
+        inDeg := inDeg.set! v nd
+        if nd == 0 then
+          q := q.push v
+
+    if order.size == numC then
+      let mut cDist : Array Int := Array.replicate numC 0
+      for u in order do
+        let du := cDist[u]!
+        for (v, w) in cAdj[u]! do
+          if du + w < cDist[v]! then
+            cDist := cDist.set! v (du + w)
+      let mut out : List (ScopedVar × Int) := []
+      for i in [:n] do
+        out := (varArr[i]!, cDist[compOf[i]!]!) :: out
+      return Except.ok out.reverse
+
+  -- Fallback: O(V*E) Bellman-Ford with exact closed negative cycle edge extraction
+  let mut dist : Array Int := Array.replicate n 0
+  let mut pred : Array (Option (Nat × Int)) := Array.replicate n none
+
+  for _ in [:n - 1] do
+    let mut changed := false
+    for (u, v, w) in idxEdges do
+      if dist[u]! + w < dist[v]! then
+        dist := dist.set! v (dist[u]! + w)
+        pred := pred.set! v (some (u, w))
+        changed := true
+    if !changed then break
+
+  let mut conflict : Option Nat := none
+  for (u, v, w) in idxEdges do
+    if dist[u]! + w < dist[v]! then
+      dist := dist.set! v (dist[u]! + w)
+      pred := pred.set! v (some (u, w))
+      conflict := some v
+      break
+
+  match conflict with
+  | none =>
+      let mut out : List (ScopedVar × Int) := []
+      for i in [:n] do
+        out := (varArr[i]!, dist[i]!) :: out
+      return Except.ok out.reverse
+  | some startNode =>
+      let mut curr := startNode
+      for _ in [:n] do
+        match pred[curr]! with
+        | some (p, _) => curr := p
+        | none => break
+      let cycleStart := curr
+      let mut cycEdges : List Edge := []
+      let mut fuel := n + 1
+      let mut done := false
+      while !done && fuel > 0 do
+        fuel := fuel - 1
+        match pred[curr]! with
+        | some (p, w) =>
+            cycEdges := { src := varArr[p]!, dst := varArr[curr]!, weight := w } :: cycEdges
+            curr := p
+            if curr == cycleStart then done := true
+        | none => done := true
+      let verts : List ScopedVar :=
+        match cycEdges with
+        | [] => []
+        | e0 :: _ => cycEdges.map (·.src) ++ [e0.src]
+      return Except.error (verts, cycEdges)
+
+def evaluateClause (vars : List ScopedVar) (constraints : List Constraint) :
+    Except (List ScopedVar × List Edge) (List (ScopedVar × Int)) :=
   let edges := buildEdges constraints
-  let n := vars.length
-
-  if n == 0 then
+  if vars.isEmpty then
     Except.ok []
+  else if constraints.all (fun c => !c.directed) then
+    solveEqualityBFS vars edges
   else
-    let sccs := kosarajuSCC vars edges
-    let cVars := contractVars vars sccs
-    let cEdges := contractEdges edges sccs
-    -- Try O(V+E) DAG Topological Sort First on SCC-contracted graph
-    match topologicalSort cVars cEdges with
-    | some sorted =>
-        let finalDist := dagShortestPath cVars cEdges sorted
-        Except.ok (expandDistances finalDist sccs)
-    | none =>
-        -- Fallback to Bellman-Ford for non-DAGs (containing cycles)
-        let initialDist : List (ScopedVar × Int) := vars.map (fun v => (v, (0 : Int)))
-        let initialPred : List (ScopedVar × ScopedVar) := []
+    solveGeneralGraph vars edges
 
-        let rec loop (i : Nat) (d : List (ScopedVar × Int)) (p : List (ScopedVar × ScopedVar)) :=
-          match i with
-          | 0 => (d, p)
-          | j + 1 =>
-            let (d', p', changed) := relaxEdges edges d p
-            if not changed then (d', p') else loop j d' p'
+--------------------------------------------------------------------------------
+-- 7. SCOPE-PARTITIONED EVALUATION & CERTIFIED ENTRYPOINTS
+--------------------------------------------------------------------------------
 
-        let (finalDist, finalPred) := loop (n - 1) initialDist initialPred
+def extractScopeConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (targetScope : Nat) (currentScope : Nat) :
+    Formula → List Constraint
+  | Formula.atom (Atomic.lt x y) =>
+      if currentScope == targetScope then [{ v1 := (y, currentScope), v2 := (x, currentScope), diff := -1, directed := true }] else []
+  | Formula.atom (Atomic.eq x y) =>
+      if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 0, directed := false }] else []
+  | Formula.atom (Atomic.mem x y) =>
+      if currentScope == targetScope then
+        if isSCNeutralized cfg inComp x y then []
+        else [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 1, directed := false }]
+      else []
+  | Formula.atom (Atomic.qpair p x y) =>
+      if currentScope == targetScope then
+        [{ v1 := (p, currentScope), v2 := (x, currentScope), diff := 0, directed := false },
+         { v1 := (p, currentScope), v2 := (y, currentScope), diff := 0, directed := false }]
+      else []
+  | Formula.atom (Atomic.qproj1 z p) =>
+      if currentScope == targetScope then [{ v1 := (z, currentScope), v2 := (p, currentScope), diff := 0, directed := false }] else []
+  | Formula.atom (Atomic.qproj2 z p) =>
+      if currentScope == targetScope then [{ v1 := (z, currentScope), v2 := (p, currentScope), diff := 0, directed := false }] else []
+  | Formula.atom (Atomic.app z u v) =>
+      if currentScope == targetScope then
+        [{ v1 := (v, currentScope), v2 := (z, currentScope), diff := 0, directed := false },
+         { v1 := (v, currentScope), v2 := (u, currentScope), diff := 1, directed := true }]
+      else []
+  | Formula.atom (Atomic.lam z x t) =>
+      if currentScope == targetScope then
+        [{ v1 := (x, currentScope), v2 := (t, currentScope), diff := 0, directed := false },
+         { v1 := (x, currentScope), v2 := (z, currentScope), diff := 1, directed := true }]
+      else []
+  | Formula.neg p => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p
+  | Formula.conj p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
+  | Formula.disj p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
+  | Formula.impl p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
+  | Formula.univ n _ p => extractScopeConstraintsWithSC cfg inComp targetScope n p
+  | Formula.exist n _ p => extractScopeConstraintsWithSC cfg inComp targetScope n p
+  | Formula.comp n _ p => extractScopeConstraintsWithSC cfg true targetScope n p
 
-        let (_, cyclePred, hasCycle) := relaxEdges edges finalDist finalPred
-        if not hasCycle then
-          Except.ok finalDist
-        else
-          let conflictNode := edges.findSome? (fun e =>
-            let du := lookup finalDist e.src
-            let dv := lookup finalDist e.dst
-            if du + e.weight < dv then some e.dst else none
-          )
-          match conflictNode with
-          | some node => Except.error (getCycleForward cyclePred node n, edges)
-          | none => Except.error ([], edges)
-
-def extractScopeConstraints (targetScope : Nat) (currentScope : Nat) : Formula → List Constraint
-  | Formula.atom (Atomic.lt x y) => if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := -1, directed := true }] else []
-  | Formula.atom (Atomic.eq x y) => if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 0 }] else []
-  | Formula.atom (Atomic.mem x y) => if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 1, directed := false }] else []
-  | Formula.atom (Atomic.qpair p x y) => if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (p, currentScope), diff := 0, directed := true }, { v1 := (y, currentScope), v2 := (p, currentScope), diff := 0, directed := true }] else []
-  | Formula.atom (Atomic.qproj1 z p) => if currentScope == targetScope then [{ v1 := (p, currentScope), v2 := (z, currentScope), diff := 0, directed := true }] else []
-  | Formula.atom (Atomic.qproj2 z p) => if currentScope == targetScope then [{ v1 := (p, currentScope), v2 := (z, currentScope), diff := 0, directed := true }] else []
-  | Formula.atom (Atomic.app z u v) => if currentScope == targetScope then [{ v1 := (v, currentScope), v2 := (z, currentScope), diff := 0 }, { v1 := (v, currentScope), v2 := (u, currentScope), diff := 1, directed := true }] else []
-  | Formula.atom (Atomic.lam z x t) => if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (t, currentScope), diff := 0 }, { v1 := (x, currentScope), v2 := (z, currentScope), diff := 1, directed := true }] else []
-  | Formula.neg p => extractScopeConstraints targetScope currentScope p
-  | Formula.conj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.disj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.impl p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.univ n _ p => extractScopeConstraints targetScope n p
-  | Formula.comp n _ p => extractScopeConstraints targetScope n p
+def extractScopeConstraints (targetScope : Nat) (currentScope : Nat) (f : Formula) : List Constraint :=
+  extractScopeConstraintsWithSC EvalConfig.strict false targetScope currentScope f
 
 def extractScopeVars (targetScope : Nat) (currentScope : Nat) : Formula → List ScopedVar
   | Formula.atom (Atomic.lt x y) => if currentScope == targetScope then [(x, currentScope), (y, currentScope)] else []
@@ -447,32 +709,45 @@ def extractScopeVars (targetScope : Nat) (currentScope : Nat) : Formula → List
   | Formula.disj p q => extractScopeVars targetScope currentScope p ++ extractScopeVars targetScope currentScope q
   | Formula.impl p q => extractScopeVars targetScope currentScope p ++ extractScopeVars targetScope currentScope q
   | Formula.univ n _ p => extractScopeVars targetScope n p
+  | Formula.exist n _ p => extractScopeVars targetScope n p
   | Formula.comp n _ p => extractScopeVars targetScope n p
 
-theorem filter_constraints_eq_extractScope (f : Formula) (scope targetScope : Nat) :
-  (extractConstraintsAux scope f).filter (fun c => c.v1.2 == targetScope) = extractScopeConstraints targetScope scope f := by
-  induction f generalizing scope
+theorem filter_constraints_eq_extractScopeWithSC (cfg : EvalConfig) (inComp : Bool) (f : Formula) (scope targetScope : Nat) :
+  (extractConstraintsWithSC cfg inComp scope f).filter (fun c => c.v1.2 == targetScope) =
+    extractScopeConstraintsWithSC cfg inComp targetScope scope f := by
+  induction f generalizing scope inComp
   case atom a =>
-    cases a <;>
-    (by_cases h : scope = targetScope <;> simp [extractConstraintsAux, extractScopeConstraints, h])
+    cases a with
+    | mem x y =>
+      by_cases h : scope = targetScope <;> by_cases hsc : isSCNeutralized cfg inComp x y <;>
+        simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, h, hsc]
+    | _ =>
+      by_cases h : scope = targetScope <;> simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, h]
   case neg p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    rw [ih]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
+    exact ih inComp scope
   case conj p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
     rw [ih1, ih2]
   case disj p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
     rw [ih1, ih2]
   case impl p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
     rw [ih1, ih2]
   case univ n x p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    rw [ih]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
+    exact ih inComp n
+  case exist n x p ih =>
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
+    exact ih inComp n
   case comp n x p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    rw [ih]
+    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
+    exact ih true n
+
+theorem filter_constraints_eq_extractScope (f : Formula) (scope targetScope : Nat) :
+  (extractConstraintsAux scope f).filter (fun c => c.v1.2 == targetScope) = extractScopeConstraints targetScope scope f :=
+  filter_constraints_eq_extractScopeWithSC EvalConfig.strict false f scope targetScope
 
 theorem filter_vars_eq_extractScope (f : Formula) (scope targetScope : Nat) :
   (getFormulaVarsAux scope f).filter (fun v => v.2 == targetScope) = extractScopeVars targetScope scope f := by
@@ -495,11 +770,15 @@ theorem filter_vars_eq_extractScope (f : Formula) (scope targetScope : Nat) :
   case univ n x p ih =>
     simp [getFormulaVarsAux, extractScopeVars]
     rw [ih]
+  case exist n x p ih =>
+    simp [getFormulaVarsAux, extractScopeVars]
+    rw [ih]
   case comp n x p ih =>
     simp [getFormulaVarsAux, extractScopeVars]
     rw [ih]
 
-def evalScopes (vars : List ScopedVar) (constraints : List Constraint) (ss : List Nat) (accWitness : List (Nat × List (Var × Int))) : StratificationResult :=
+def evalScopes (vars : List ScopedVar) (constraints : List Constraint) (ss : List Nat)
+    (accWitness : StratificationWitness) : StratificationResult :=
   match ss with
   | [] => StratificationResult.success accWitness
   | s :: rest =>
@@ -515,15 +794,58 @@ def evaluateClausePartitioned (vars : List ScopedVar) (constraints : List Constr
   let scopes := nub (vars.map (fun v => v.2))
   evalScopes vars constraints scopes []
 
+/--
+Runs the fast O(V+E) / Bellman-Ford solver under `cfg` and immediately
+certifies the output via `verifyWitness` (SAT) or `verifyNegativeCycle` (UNSAT).
+-/
+def checkStratCertified (cfg : EvalConfig) (f : Formula) : StratCert :=
+  let constraints := extractConstraintsWithSC cfg false 0 f
+  let edges := buildEdges constraints
+  let vars := getFormulaVars f
+  match evaluateClausePartitioned vars constraints with
+  | StratificationResult.success w =>
+      if verifyWitness w edges then
+        StratCert.valid w
+      else
+        StratCert.uncertified "Internal error: witness failed kernel checker"
+  | StratificationResult.failure _ cycEdges =>
+      if verifyNegativeCycle cycEdges edges then
+        StratCert.invalid cycEdges
+      else
+        StratCert.uncertified "Internal error: negative cycle failed kernel checker"
+
+def evaluateFormulaWithConfig (cfg : EvalConfig) (f : Formula) : StratificationResult :=
+  match checkStratCertified cfg f with
+  | StratCert.valid w => StratificationResult.success w
+  | StratCert.invalid cycEdges =>
+      let verts := match cycEdges with
+        | [] => []
+        | e0 :: _ => cycEdges.map (·.src) ++ [e0.src]
+      StratificationResult.failure verts cycEdges
+  | StratCert.uncertified _ =>
+      let constraints := extractConstraintsWithSC cfg false 0 f
+      StratificationResult.failure [] (buildEdges constraints)
+
+/-- Pure strict Quine weak stratification (no SC exemptions). -/
 def evaluateStratification (f : Formula) : StratificationResult :=
-  let constraints := extractConstraints f
-  evaluateClausePartitioned (getFormulaVars f) constraints
+  evaluateFormulaWithConfig EvalConfig.strict f
+
+/-- Default evaluation with pre-registered Universal Set constant `V` outside comprehensions. -/
+def evaluateFullFormula (f : Formula) : StratificationResult :=
+  evaluateFormulaWithConfig EvalConfig.default f
+
+def checkStratWithConfig (cfg : EvalConfig) (f : Formula) : Option StratificationWitness :=
+  match checkStratCertified cfg f with
+  | StratCert.valid w => some w
+  | _ => none
+
+/-- Comprehension stratification check (always strict: `EvalConfig.strict`). -/
+def checkStrat (f : Formula) : Option StratificationWitness :=
+  checkStratWithConfig EvalConfig.strict f
 
 --------------------------------------------------------------------------------
--- 6. DISJUNCTIVE NORMAL FORM (DNF) REDUCTION
+-- 8. FORMULA NORMALIZATION HELPERS (USED BY ITP `simp` TACTIC)
 --------------------------------------------------------------------------------
--- Flattens complex logic into an OR-of-ANDs structure. This allows the Bellman-Ford
--- engine to test multiple possible mathematical realities independently.
 
 def formulaSize : Formula → Nat
   | Formula.atom _ => 1
@@ -532,6 +854,7 @@ def formulaSize : Formula → Nat
   | Formula.disj p q => 1 + formulaSize p + formulaSize q
   | Formula.impl p q => 1 + formulaSize p + formulaSize q
   | Formula.univ _ _ p => 1 + formulaSize p
+  | Formula.exist _ _ p => 1 + formulaSize p
   | Formula.comp _ _ p => 1 + formulaSize p
 
 @[simp] theorem size_atom (a) : formulaSize (Formula.atom a) = 1 := rfl
@@ -540,6 +863,7 @@ def formulaSize : Formula → Nat
 @[simp] theorem size_disj (p q) : formulaSize (Formula.disj p q) = 1 + formulaSize p + formulaSize q := rfl
 @[simp] theorem size_impl (p q) : formulaSize (Formula.impl p q) = 1 + formulaSize p + formulaSize q := rfl
 @[simp] theorem size_univ (n x p) : formulaSize (Formula.univ n x p) = 1 + formulaSize p := rfl
+@[simp] theorem size_exist (n x p) : formulaSize (Formula.exist n x p) = 1 + formulaSize p := rfl
 @[simp] theorem size_comp (n x p) : formulaSize (Formula.comp n x p) = 1 + formulaSize p := rfl
 
 @[simp] theorem size_pos (f : Formula) : 0 < formulaSize f := by
@@ -548,48 +872,53 @@ def formulaSize : Formula → Nat
 def pushNeg : Formula → Formula
   | Formula.neg (Formula.neg p) =>
       have : formulaSize p < formulaSize (Formula.neg (Formula.neg p)) := by simp; omega
-      pushNeg p -- Double negation elimination
-  -- De Morgan's laws: push negation through conjunction/disjunction and flip the operator
+      pushNeg p
   | Formula.neg (Formula.conj p q) =>
-      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.conj p q)) := by simp <;> try omega
-      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.conj p q)) := by simp <;> try omega
+      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.conj p q)) := by simp <;> omega
+      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.conj p q)) := by simp <;> omega
       Formula.disj (pushNeg (Formula.neg p)) (pushNeg (Formula.neg q))
   | Formula.neg (Formula.disj p q) =>
-      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.disj p q)) := by simp <;> try omega
-      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.disj p q)) := by simp <;> try omega
+      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.disj p q)) := by simp <;> omega
+      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.disj p q)) := by simp <;> omega
       Formula.conj (pushNeg (Formula.neg p)) (pushNeg (Formula.neg q))
-  -- Implication equivalence: ~(p -> q) == p & ~q
   | Formula.neg (Formula.impl p q) =>
-      have : formulaSize p < formulaSize (Formula.neg (Formula.impl p q)) := by simp <;> try omega
-      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.impl p q)) := by simp <;> try omega
+      have : formulaSize p < formulaSize (Formula.neg (Formula.impl p q)) := by simp <;> omega
+      have : formulaSize (Formula.neg q) < formulaSize (Formula.neg (Formula.impl p q)) := by simp <;> omega
       Formula.conj (pushNeg p) (pushNeg (Formula.neg q))
-  -- Implication equivalence: p -> q == ~p v q
+  | Formula.neg (Formula.univ n x p) =>
+      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.univ n x p)) := by simp <;> omega
+      Formula.exist n x (pushNeg (Formula.neg p))
+  | Formula.neg (Formula.exist n x p) =>
+      have : formulaSize (Formula.neg p) < formulaSize (Formula.neg (Formula.exist n x p)) := by simp <;> omega
+      Formula.univ n x (pushNeg (Formula.neg p))
   | Formula.impl p q =>
-      have : formulaSize (Formula.neg p) < formulaSize (Formula.impl p q) := by simp <;> try omega
-      have : formulaSize q < formulaSize (Formula.impl p q) := by simp <;> try omega
+      have : formulaSize (Formula.neg p) < formulaSize (Formula.impl p q) := by simp <;> omega
+      have : formulaSize q < formulaSize (Formula.impl p q) := by simp <;> omega
       Formula.disj (pushNeg (Formula.neg p)) (pushNeg q)
   | Formula.univ n x p =>
-      have : formulaSize p < formulaSize (Formula.univ n x p) := by simp <;> try omega
+      have : formulaSize p < formulaSize (Formula.univ n x p) := by simp <;> omega
       Formula.univ n x (pushNeg p)
+  | Formula.exist n x p =>
+      have : formulaSize p < formulaSize (Formula.exist n x p) := by simp <;> omega
+      Formula.exist n x (pushNeg p)
   | Formula.comp n x p =>
-      have : formulaSize p < formulaSize (Formula.comp n x p) := by simp <;> try omega
+      have : formulaSize p < formulaSize (Formula.comp n x p) := by simp <;> omega
       Formula.comp n x (pushNeg p)
   | Formula.conj p q =>
-      have : formulaSize p < formulaSize (Formula.conj p q) := by simp <;> try omega
-      have : formulaSize q < formulaSize (Formula.conj p q) := by simp <;> try omega
+      have : formulaSize p < formulaSize (Formula.conj p q) := by simp <;> omega
+      have : formulaSize q < formulaSize (Formula.conj p q) := by simp <;> omega
       Formula.conj (pushNeg p) (pushNeg q)
   | Formula.disj p q =>
-      have : formulaSize p < formulaSize (Formula.disj p q) := by simp <;> try omega
-      have : formulaSize q < formulaSize (Formula.disj p q) := by simp <;> try omega
+      have : formulaSize p < formulaSize (Formula.disj p q) := by simp <;> omega
+      have : formulaSize q < formulaSize (Formula.disj p q) := by simp <;> omega
       Formula.disj (pushNeg p) (pushNeg q)
-  | Formula.neg p => Formula.neg p -- Negation has reached the atomic level
+  | Formula.neg p => Formula.neg p
   | p => p
 termination_by f => formulaSize f
 decreasing_by
   all_goals assumption
 
 def distributeAnd : Formula → Formula → Formula
-  -- Distributive property: (p1 v p2) & q == (p1 & q) v (p2 & q)
   | Formula.disj p1 p2, q =>
       have : formulaSize p1 + formulaSize q < formulaSize (Formula.disj p1 p2) + formulaSize q := by rw [size_disj]; omega
       have : formulaSize p2 + formulaSize q < formulaSize (Formula.disj p1 p2) + formulaSize q := by rw [size_disj]; omega
@@ -607,120 +936,50 @@ def toDNFForm : Formula → Formula
   | Formula.conj p q => distributeAnd (toDNFForm p) (toDNFForm q)
   | Formula.disj p q => Formula.disj (toDNFForm p) (toDNFForm q)
   | Formula.univ n x p => Formula.univ n x (toDNFForm p)
+  | Formula.exist n x p => Formula.exist n x (toDNFForm p)
   | Formula.comp n x p => Formula.comp n x (toDNFForm p)
   | p => p
 
-def extractLiteralsAux (scope : Nat) : Formula → List Constraint
-  | Formula.atom (Atomic.lt x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := -1, directed := true }]
-  | Formula.atom (Atomic.eq x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := 0 }]
-  | Formula.atom (Atomic.mem x y) => [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
-  | Formula.atom (Atomic.qpair p x y) =>
-      [{ v1 := (x, scope), v2 := (p, scope), diff := 0, directed := true },
-       { v1 := (y, scope), v2 := (p, scope), diff := 0, directed := true }]
-  | Formula.atom (Atomic.qproj1 z p) =>
-      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
-  | Formula.atom (Atomic.app z u v) =>
-      [{ v1 := (v, scope), v2 := (z, scope), diff := 0 },
-       { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
-  | Formula.atom (Atomic.lam z x t) =>
-      [{ v1 := (x, scope), v2 := (t, scope), diff := 0 },
-       { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.lt x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := -1, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.eq x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := 0 }]
-  | Formula.neg (Formula.atom (Atomic.mem x y)) => [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
-  | Formula.neg (Formula.atom (Atomic.qpair p x y)) =>
-      [{ v1 := (x, scope), v2 := (p, scope), diff := 0, directed := true },
-       { v1 := (y, scope), v2 := (p, scope), diff := 0, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.qproj1 z p)) =>
-      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.qproj2 z p)) =>
-      [{ v1 := (p, scope), v2 := (z, scope), diff := 0, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.app z u v)) =>
-      [{ v1 := (v, scope), v2 := (z, scope), diff := 0 },
-       { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
-  | Formula.neg (Formula.atom (Atomic.lam z x t)) =>
-      [{ v1 := (x, scope), v2 := (t, scope), diff := 0 },
-       { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
-  | Formula.conj p q => extractLiteralsAux scope p ++ extractLiteralsAux scope q
-  | Formula.univ n _ p => extractLiteralsAux n p
-  | Formula.comp n _ p => extractLiteralsAux n p
-  | _ => []
-
-def extractLiterals (f : Formula) : List Constraint :=
-  extractLiteralsAux 0 f
-
-def getDNFClauses : Formula → List (List Constraint)
-  | Formula.disj p q => getDNFClauses p ++ getDNFClauses q
-  | p => [extractLiterals p]
-
-def toDNF (f : Formula) : List (List Constraint) :=
-  getDNFClauses (toDNFForm (pushNeg f))
-
-def evaluateFullFormula (f : Formula) : StratificationResult :=
-  -- We extract variables from the entire formula *before* DNF reduction
-  -- so that the witness context includes variables whose constraints might be dropped
-  let vars := getFormulaVars f
-  let clauses := toDNF f
-  -- Iterates through each DNF branch, returning the first successful stratification.
-  -- If all branches fail, it returns the failure result of the last branch checked.
-  let rec checkClauses (cs : List (List Constraint)) (lastFail : Option StratificationResult) :=
-    match cs with
-    | [] =>
-        match lastFail with
-        | some fail => fail
-        | none => StratificationResult.failure [] []
-    | c :: rest =>
-        match evaluateClausePartitioned vars c with
-        | StratificationResult.success w => StratificationResult.success w
-        | StratificationResult.failure cycle edges => checkClauses rest (some (StratificationResult.failure cycle edges))
-  checkClauses clauses none
-
-abbrev StratificationWitness := List (Nat × List (Var × Int))
-
-def lookupScope (w : StratificationWitness) (scope : Nat) : List (Var × Int) :=
-  match w with
-  | [] => []
-  | (s, l) :: xs => if scope == s then l else lookupScope xs scope
-
-def lookupVarWeight (l : List (Var × Int)) (v : Var) : Int :=
-  match l with
-  | [] => 0
-  | (v', weight) :: xs => if v == v' then weight else lookupVarWeight xs v
+--------------------------------------------------------------------------------
+-- 9. UNIFIED NFI / NFP SUBSYSTEM CLASSIFICATION & DIAGNOSTICS
+--------------------------------------------------------------------------------
 
 /--
-Verifies if a StratificationWitness satisfies NFI (Impredicative Subsystem) bounds.
-NFI permits mild impredicativity, meaning the maximum integer weight of any internal
-variable vertex never exceeds the topological weight of the base element vertex
-(plus 1 for the set itself, meaning variables are <= type(base_element) + 1).
-For simplicity in this validator, we track if any variable exceeds the base element's type + 1.
-Assuming the base element is Var.bound 0 at scope 0.
+Unified subsystem classifier matching `monist-core::GraphArena::classify_subsystems`.
+Given a `StratificationWitness` and optional target base variable (defaulting to
+the maximum weight among free variables in each scope, or all variables if none
+are free), returns `(isNFP, isNFI)`.
 -/
-def satisfiesNFI (w : StratificationWitness) : Bool :=
-  w.all (fun ⟨_s, l⟩ =>
-    let baseWeight := lookupVarWeight l (Var.bound 0)
-    l.all (fun ⟨_, weight⟩ => weight <= baseWeight + 1)
-  )
+def classifySubsystems (w : StratificationWitness) (baseVar : Option Var := none) : Bool × Bool :=
+  let checkScope (l : List (Var × Int)) : Bool × Bool :=
+    match l with
+    | [] => (true, true)
+    | _ =>
+      let baseW : Int :=
+        match baseVar with
+        | some bv => lookupVarWeight l bv
+        | none =>
+            let freeWeights := l.filterMap (fun (v, wt) => match v with | Var.free _ => some wt | Var.bound _ => none)
+            let pool := if freeWeights.isEmpty then l.map (·.2) else freeWeights
+            match pool with
+            | [] => 0
+            | hd :: tl => tl.foldl (fun acc x => if x > acc then x else acc) hd
+      let isNFI := l.all (fun (_, wt) => wt <= baseW + 1)
+      let isNFP := l.all (fun (v, wt) =>
+        match v with
+        | Var.bound _ => wt <= baseW
+        | Var.free _ => wt <= baseW + 1)
+      (isNFP, isNFI)
+  w.foldl (fun (accNFP, accNFI) (_, l) =>
+    let (nfp, nfi) := checkScope l
+    (accNFP && nfp, accNFI && nfi)
+  ) (true, true)
 
-/--
-Verifies if a StratificationWitness satisfies NFP (Predicative Subsystem) bounds.
-NFP strictly restricts graph validators to predicative bounds, enforcing that no
-internal bound variable vertex exceeds the integer weight of the base element vertex.
-Assuming the base element is Var.bound 0 at scope 0.
--/
-def satisfiesNFP (w : StratificationWitness) : Bool :=
-  w.all (fun ⟨_s, l⟩ =>
-    let baseWeight := lookupVarWeight l (Var.bound 0)
-    l.all (fun ⟨v, weight⟩ =>
-      match v with
-      | Var.bound _ => weight <= baseWeight
-      | _ => weight <= baseWeight + 1
-    )
-  )
+def satisfiesNFI (w : StratificationWitness) (baseVar : Option Var := some (Var.bound 0)) : Bool :=
+  (classifySubsystems w baseVar).2
 
-def checkStrat (f : Formula) : Option StratificationWitness :=
-  match evaluateFullFormula f with
-  | StratificationResult.success w => some w
-  | StratificationResult.failure _ _ => none
+def satisfiesNFP (w : StratificationWitness) (baseVar : Option Var := some (Var.bound 0)) : Bool :=
+  (classifySubsystems w baseVar).1
 
 def scopedVarToString (sv : ScopedVar) : String :=
   let (v, scope) := sv
@@ -757,48 +1016,17 @@ def formatDetailedCycle (c : List ScopedVar) (edges : List Edge) : String :=
     let w := findWeight src dst edges
     if w == 1 then s!"{scopedVarToString src} ∈ {scopedVarToString dst} (+1)"
     else if w == 0 then s!"{scopedVarToString src} = {scopedVarToString dst} (0)"
-    else s!"{scopedVarToString dst} ∈ {scopedVarToString src} (-1)"
+    else s!"{scopedVarToString dst} ∈ {scopedVarToString src} ({w})"
   )
   let pathStr := String.intercalate " → " pathStrings
   if pairs.length > 0 then
     let startVar := match c with | x :: _ => x | [] => (Var.bound 0, 0)
     let totalWeight := pairs.foldl (fun acc (s, d) => acc + findWeight s d edges) 0
-    let req := s!"l({scopedVarToString startVar}) = l({scopedVarToString startVar}) + {totalWeight}"
+    let req := s!"l({scopedVarToString startVar}) ≤ l({scopedVarToString startVar}) + {totalWeight}"
     s!"Contradiction Path: {pathStr}\n  Requires {req}"
   else
     pathStr
 
-/--
-The structural definition of the set of Natural Numbers (Frege-Russell cardinality).
-$N = \{n \mid \forall s. (0 \in s \land (\forall x. x \in s \to x + 1 \in s)) \to n \in s\}$
-
-We simplify this to a formula testing NFI/NFP bounds by approximating the impredicative collision:
-A set `n` is in `N` if it belongs to all inductive sets `s`.
-$\phi_N : \forall s. (\text{Inductive}(s) \to n \in s)$
-
-For our diagnostic, the type collision happens because `s` is quantified over
-and `n` (the element we are defining `N` for) belongs to `s`.
-In `n ∈ s`, `s` must be at type $\text{type}(n) + 1$.
-But `s` is an inductive set of numbers, so it's a set of sets (like `N` itself).
-
-We approximate this structurally as:
-$\phi_N = \forall s. (n \in s)$
-
-Type Assignments:
-* `Var.bound 0` (s) has type `t`.
-* `Var.free "zero"` has type `t - 1`.
-* `Var.bound 1` (n, the base element) has type `t - 1`.
-
-This means `s` is one level higher than `n`.
-The base element is `Var.bound 1` (n), with weight `t - 1`.
-The internal variable `s` (Var.bound 0) has weight `t`.
-Since `t = (t - 1) + 1`, `s` has weight exactly `baseWeight + 1`.
-
-* **In NFI**: `s` (weight `t`) $\leq$ `baseWeight + 1`, which is `t - 1 + 1 = t`. This **passes**!
-* **In NFP**: `s` is a bound variable. NFP requires `bound_weight <= baseWeight`. So `t <= t - 1`, which **fails**!
-
-This formula is used to computationally distinguish between predicative and impredicative typing rules.
--/
 def phi_N : Formula :=
   Formula.univ 1 "s" (
     Formula.mem (Var.bound 1) (Var.bound 0)
@@ -810,25 +1038,11 @@ def nfMain : IO Unit := do
   | some w =>
       IO.println "Stratification Successful (General Weak Stratification)."
       IO.println s!"Witness: {reprStr w}"
-      let baseWeight := lookupVarWeight (lookupScope w 1) (Var.bound 1) -- 'n' is bound 1 at scope 1
+      let baseWeight := lookupVarWeight (lookupScope w 1) (Var.bound 1)
       IO.println s!"Base Element (n) Weight: {baseWeight}"
-
-      let nfiPass := w.all (fun ⟨_s, l⟩ =>
-        let base_w := lookupVarWeight l (Var.bound 1)
-        l.all (fun ⟨_, weight⟩ => weight <= base_w + 1)
-      )
-      let nfpPass := w.all (fun ⟨_s, l⟩ =>
-        let base_w := lookupVarWeight l (Var.bound 1)
-        l.all (fun ⟨v, weight⟩ =>
-          match v with
-          | Var.bound _ => weight <= base_w
-          | _ => weight <= base_w + 1
-        )
-      )
-
+      let (nfpPass, nfiPass) := classifySubsystems w (some (Var.bound 1))
       IO.println s!"NFI (Impredicative) Check: {if nfiPass then "PASS" else "FAIL"}"
       IO.println s!"NFP (Predicative) Check: {if nfpPass then "PASS" else "FAIL"}"
-
       if nfiPass && not nfpPass then
         IO.println "Diagnostic SUCCESS: Natural numbers successfully route in NFI but are rejected in NFP!"
       else

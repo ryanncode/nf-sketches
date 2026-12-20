@@ -121,6 +121,7 @@ def substVar (x y : Var) : Formula → Formula
   | disj p q => disj (substVar x y p) (substVar x y q)
   | impl p q => impl (substVar x y p) (substVar x y q)
   | univ n v p => univ n v (substVar x y p)
+  | exist n v p => exist n v (substVar x y p)
   | comp n v p => comp n v (substVar x y p)
 
 def rewriteTactic (name : String) : Tactic
@@ -247,6 +248,7 @@ def elevateFormula : Formula → Formula
   | Formula.disj p q => Formula.disj (elevateFormula p) (elevateFormula q)
   | Formula.impl p q => Formula.impl (elevateFormula p) (elevateFormula q)
   | Formula.univ n s p => Formula.univ n s (elevateFormula p)
+  | Formula.exist n s p => Formula.exist n s (elevateFormula p)
   | Formula.comp n s p => Formula.comp n s (elevateFormula p)
 
 /-- Applies the T-Functor ($x \mapsto \iota"x$) to manually neutralize stratification collisions. -/
@@ -272,6 +274,7 @@ def mapVars (f : Var → Var) : Formula → Formula
   | Formula.disj p q => Formula.disj (mapVars f p) (mapVars f q)
   | Formula.impl p q => Formula.impl (mapVars f p) (mapVars f q)
   | Formula.univ n s p => Formula.univ n s (mapVars f p)
+  | Formula.exist n s p => Formula.exist n s (mapVars f p)
   | Formula.comp n s p => Formula.comp n s (mapVars f p)
 
 /-- Reduces stable $0$-weight self-referential cycles into a singular graph node using SCC mapping. -/

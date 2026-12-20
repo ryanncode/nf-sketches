@@ -1,0 +1,39 @@
+name: Lean 4 CI (All Packages)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: Build nf-validate (including StratificationSoundness proofs)
+        run: |
+          cd nf-validate
+          lake exe cache get
+          lake build
+          lake exe nf-validate
+      - name: Build untyped-comb
+        run: |
+          cd untyped-comb
+          lake exe cache get
+          lake build
+      - name: Build seq-embed
+        run: |
+          cd seq-embed
+          lake exe cache get
+          lake build
+      - name: Build parse-strat and run test suite
+        run: |
+          cd parse-strat
+          lake exe cache get
+          lake build
+          lake env lean Tests/test_suite.lean

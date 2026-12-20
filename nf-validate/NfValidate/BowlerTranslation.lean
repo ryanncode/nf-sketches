@@ -32,6 +32,7 @@ def expandConnectives : Formula → Formula
   | Formula.neg p => Formula.neg (expandConnectives p)
   | Formula.disj p q => Formula.disj (expandConnectives p) (expandConnectives q)
   | Formula.univ n x p => Formula.univ n x (expandConnectives p)
+  | Formula.exist n x p => Formula.exist n x (expandConnectives p)
   | Formula.comp n x p => Formula.comp n x (expandConnectives p)
   | p => p
 
@@ -253,6 +254,9 @@ def flattenGraphAux (sccs : List (List ScopedVar)) : Nat → Nat → Formula →
   | _scope, seed, Formula.univ n x p =>
       let (p', s') := flattenGraphAux sccs n seed p
       (Formula.univ n x p', s')
+  | _scope, seed, Formula.exist n x p =>
+      let (p', s') := flattenGraphAux sccs n seed p
+      (Formula.exist n x p', s')
   | _scope, seed, Formula.comp n x p =>
       let (p', s') := flattenGraphAux sccs n seed p
       (Formula.comp n x p', s')

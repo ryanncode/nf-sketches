@@ -1,13 +1,10 @@
 name = "nf-validate"
 version = "0.1.0"
-defaultTargets = ["nf-validate"]
+defaultTargets = ["NfValidate", "nf-validate"]
 
 [[lean_lib]]
 name = "NfValidate"
 globs = ["NfValidate.**"]
-
-[[lean_lib]]
-name = "test_eval_suite"
 
 [[require]]
 name = "mathlib"

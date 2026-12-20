@@ -85,6 +85,7 @@ def freeVars : Formula → List Var
   | Formula.disj p q => freeVars p ++ freeVars q
   | Formula.impl p q => freeVars p ++ freeVars q
   | Formula.univ _ _ p => freeVars p
+  | Formula.exist _ _ p => freeVars p
   | Formula.comp _ _ p => freeVars p
 
 
@@ -108,6 +109,7 @@ def openFormula (k : Nat) (t : Var) : Formula → Formula
   | Formula.disj p q => Formula.disj (openFormula k t p) (openFormula k t q)
   | Formula.impl p q => Formula.impl (openFormula k t p) (openFormula k t q)
   | Formula.univ n_s n p => Formula.univ n_s n (openFormula (k + 1) t p)
+  | Formula.exist n_s n p => Formula.exist n_s n (openFormula (k + 1) t p)
   | Formula.comp n_s n p => Formula.comp n_s n (openFormula (k + 1) t p)
 
 def instantiate (t : Var) (f : Formula) : Formula := openFormula 0 t f
@@ -134,6 +136,7 @@ def shiftScope : Nat → Formula → Formula
   | s, Formula.disj p q => Formula.disj (shiftScope s p) (shiftScope s q)
   | s, Formula.impl p q => Formula.impl (shiftScope s p) (shiftScope s q)
   | s, Formula.univ _ n p => Formula.univ s n (shiftScope s p)
+  | s, Formula.exist _ n p => Formula.exist s n (shiftScope s p)
   | s, Formula.comp _ n p => Formula.comp s n (shiftScope s p)
 
 -- To assign a new scope to substituted variables, we can just map the substituted term to a new scope.
@@ -157,6 +160,7 @@ def substitute (x : String) (t : Var) : Formula → Formula
   | Formula.disj p q => Formula.disj (substitute x t p) (substitute x t q)
   | Formula.impl p q => Formula.impl (substitute x t p) (substitute x t q)
   | Formula.univ n_s n p => Formula.univ n_s n (substitute x t p)
+  | Formula.exist n_s n p => Formula.exist n_s n (substitute x t p)
   | Formula.comp n_s n p => Formula.comp n_s n (substitute x t p)
 
 --------------------------------------------------------------------------------
@@ -253,7 +257,7 @@ inductive Derivation : Sequent → Type
   those formulas that satisfy the weak stratification boundaries of NF.
   -/
   | compL {Γ Δ : Context} (n_x n_y : String) (phi : Formula) (w : StratificationWitness)
-      (h_strat : checkStrat phi = some w) :
+      (h_strat : verifyWitness w (buildEdges (extractConstraints phi)) = true) :
       Derivation ⟨mkComprehensionAxiom n_x n_y phi :: Γ, Δ⟩
 
 --------------------------------------------------------------------------------
@@ -275,6 +279,7 @@ def formulaRank : Formula → Nat
   | Formula.disj p q => max (formulaRank p) (formulaRank q) + 1
   | Formula.impl p q => max (formulaRank p) (formulaRank q) + 1
   | Formula.univ _ _ p => formulaRank p + 1
+  | Formula.exist _ _ p => formulaRank p + 1
   | Formula.comp _ _ p => formulaRank p + 1
 
 /--
@@ -317,6 +322,7 @@ theorem formulaRank_openFormula (k : Nat) (t : Var) (p : Formula) :
   | disj p q ih1 ih2 => simp [openFormula, formulaRank, ih1, ih2]
   | impl p q ih1 ih2 => simp [openFormula, formulaRank, ih1, ih2]
   | univ n_s n p ih => simp [openFormula, formulaRank, ih]
+  | exist n_s n p ih => simp [openFormula, formulaRank, ih]
   | comp n_s n p ih => simp [openFormula, formulaRank, ih]
 
 @[simp]
@@ -570,37 +576,41 @@ def parseSequent (s : String) : Option Sequent :=
 
 /-- 1. The Identity Collapse: Cut on $z=A$ against `compL` on $\forall y(y \in A \leftrightarrow y = z)$ -/
 def phi_id : Formula := Formula.eq (Var.bound 0) (Var.free "z")
-theorem h_strat_id : checkStrat phi_id = some [(0, [(Var.free "z", (0 : Int)), (Var.bound 0, (0 : Int))])] := by native_decide
+def w_id : StratificationWitness := [(0, [(Var.bound 0, 0), (Var.free "z", 0)])]
+theorem h_strat_id : verifyWitness w_id (buildEdges (extractConstraints phi_id)) = true := by decide
 
 def idCollapse_A : Formula := mkComprehensionAxiom "A" "y" phi_id
 def idCollapse_d1 : Derivation ⟨[idCollapse_A], [idCollapse_A]⟩ :=
   Derivation.ax idCollapse_A (by simp) (by simp)
 def idCollapse_d2 : Derivation ⟨idCollapse_A :: [idCollapse_A], []⟩ :=
-  Derivation.compL "A" "y" phi_id _ h_strat_id
+  Derivation.compL "A" "y" phi_id w_id h_strat_id
 
 /-- 2. The Impredicative Singleton: Cut on $w=S$ against `compL` on $\forall x(x \in S \leftrightarrow x \notin w)$ -/
 def phi_sing : Formula := Formula.neg (Formula.mem (Var.bound 0) (Var.free "w"))
-theorem h_strat_sing : checkStrat phi_sing = some [(0, [(Var.bound 0, -1), (Var.free "w", 0)])] := by native_decide
+def w_sing : StratificationWitness := [(0, [(Var.bound 0, 0), (Var.free "w", 1)])]
+theorem h_strat_sing : verifyWitness w_sing (buildEdges (extractConstraints phi_sing)) = true := by decide
 
 def singCollapse_A : Formula := mkComprehensionAxiom "S" "x" phi_sing
 def singCollapse_d1 : Derivation ⟨[singCollapse_A], [singCollapse_A]⟩ :=
   Derivation.ax singCollapse_A (by simp) (by simp)
 def singCollapse_d2 : Derivation ⟨singCollapse_A :: [singCollapse_A], []⟩ :=
-  Derivation.compL "S" "x" phi_sing _ h_strat_sing
+  Derivation.compL "S" "x" phi_sing w_sing h_strat_sing
 
 /-- 3. The Transitive Membership Collapse: Cut on $A=C$ against `compL` on $\exists A \forall y(y \in A \leftrightarrow y \in B \land B \in C)$ -/
 def phi_trans : Formula := Formula.conj (Formula.mem (Var.bound 0) (Var.free "B")) (Formula.mem (Var.free "B") (Var.free "C"))
-theorem h_strat_trans : checkStrat phi_trans = some [(0, [(Var.bound 0, -2), (Var.free "B", -1), (Var.free "C", 0)])] := by native_decide
+def w_trans : StratificationWitness := [(0, [(Var.bound 0, 0), (Var.free "B", 1), (Var.free "C", 2)])]
+theorem h_strat_trans : verifyWitness w_trans (buildEdges (extractConstraints phi_trans)) = true := by decide
 
 def transCollapse_A : Formula := mkComprehensionAxiom "A" "y" phi_trans
 def transCollapse_d1 : Derivation ⟨[transCollapse_A], [transCollapse_A]⟩ :=
   Derivation.ax transCollapse_A (by simp) (by simp)
 def transCollapse_d2 : Derivation ⟨transCollapse_A :: [transCollapse_A], []⟩ :=
-  Derivation.compL "A" "y" phi_trans _ h_strat_trans
+  Derivation.compL "A" "y" phi_trans w_trans h_strat_trans
 
-/-- 4. The Russell Paradox: Non-stratifiability of $x \notin x$ -/
+/-- 4. The Russell Paradox: Non-stratifiability of $x \notin x$ certified by kernel-checked negative cycle -/
 def phi_russell : Formula := Formula.neg (Formula.mem (Var.bound 0) (Var.bound 0))
-theorem h_unstrat_russell : checkStrat phi_russell = none := by native_decide
+def cyc_russell : List Edge := [{ src := (Var.bound 0, 0), dst := (Var.bound 0, 0), weight := -1 }]
+theorem h_unstrat_russell : verifyNegativeCycle cyc_russell (buildEdges (extractConstraints phi_russell)) = true := by decide
 
 -- Demonstrating that unstratified formulas cannot be introduced via compL (prevented at compile-time)
 def russellCollapse_A : Formula := mkComprehensionAxiom "R" "x" phi_russell
@@ -609,13 +619,14 @@ def russellCollapse_d1 : Derivation ⟨[russellCollapse_A], [russellCollapse_A]�
 
 /-- 5. The Kuratowski Ordered Pair Type-Shift -/
 def phi_kura : Formula := Formula.atom (Atomic.mem (Var.free "A") (Var.bound 0))
-theorem h_strat_kura : checkStrat phi_kura = some [(0, [(Var.free "A", -1), (Var.bound 0, 0)])] := by native_decide
+def w_kura : StratificationWitness := [(0, [(Var.free "A", 0), (Var.bound 0, 1)])]
+theorem h_strat_kura : verifyWitness w_kura (buildEdges (extractConstraints phi_kura)) = true := by decide
 
 def kuraCollapse_A : Formula := mkComprehensionAxiom "P" "y" phi_kura
 def kuraCollapse_d1 : Derivation ⟨[kuraCollapse_A], [kuraCollapse_A]⟩ :=
   Derivation.ax kuraCollapse_A (by simp) (by simp)
 def kuraCollapse_d2 : Derivation ⟨kuraCollapse_A :: [kuraCollapse_A], []⟩ :=
-  Derivation.compL "P" "y" phi_kura _ h_strat_kura
+  Derivation.compL "P" "y" phi_kura w_kura h_strat_kura
 
 --------------------------------------------------------------------------------
 -- 8. MAIN EXECUTABLE

@@ -2,188 +2,19 @@ import Init.Data.List.Basic
 import Lean
 import NfValidate
 import ParseStrat
+import ParseStrat.Parser
 import ParseStrat.ITP
 import ParseStrat.SmtIngest
 
 open Lean
 open ITP
+open ParseStrat.Parser
 open ParseStrat.SmtIngest
 
 
 /-!
 # ParseStrat: Interactive REPL Sandbox for ITP
 -/
-
-inductive Token where
-  | var : String → Token
-  | lt : Token
-  | eq : Token
-  | mem : Token
-  | neg : Token
-  | conj : Token
-  | disj : Token
-  | impl : Token
-  | iff : Token
-  | lparen : Token
-  | rparen : Token
-  | lbrace : Token
-  | rbrace : Token
-  | bar : Token
-  | forall_tok : Token
-  | exists_tok : Token
-  | comma : Token
-  deriving Repr, BEq
-
-partial def tokenize (s : String) : List Token :=
-  let rec go (cs : List Char) (acc : List Token) :=
-    match cs with
-    | [] => acc.reverse
-    | ' ' :: rest => go rest acc
-    | '\t' :: rest => go rest acc
-    | '\n' :: rest => go rest acc
-    | '\r' :: rest => go rest acc
-    | '{' :: rest => go rest (Token.lbrace :: acc)
-    | '}' :: rest => go rest (Token.rbrace :: acc)
-    | '|' :: rest => go rest (Token.bar :: acc)
-    | '(' :: rest => go rest (Token.lparen :: acc)
-    | ')' :: rest => go rest (Token.rparen :: acc)
-    | '~' :: rest => go rest (Token.neg :: acc)
-    | '\\' :: '/' :: rest => go rest (Token.disj :: acc)
-    | '/' :: '\\' :: rest => go rest (Token.conj :: acc)
-    | '<' :: '-' :: '>' :: rest => go rest (Token.iff :: acc)
-    | '<' :: rest => go rest (Token.lt :: acc)
-    | '-' :: '>' :: rest => go rest (Token.impl :: acc)
-    | '→' :: rest => go rest (Token.impl :: acc)
-    | '=' :: rest => go rest (Token.eq :: acc)
-    | '∈' :: rest => go rest (Token.mem :: acc)
-    | ',' :: rest => go rest (Token.comma :: acc)
-    | '∀' :: rest => go rest (Token.forall_tok :: acc)
-    | '∃' :: rest => go rest (Token.exists_tok :: acc)
-    | c :: rest =>
-        if c.isAlphanum then
-          let (varChars, rest') := cs.span Char.isAlphanum
-          let v := String.ofList varChars
-          if v == "forall" then go rest' (Token.forall_tok :: acc)
-          else if v == "exists" then go rest' (Token.exists_tok :: acc)
-          else if v == "in" || v == "e" then go rest' (Token.mem :: acc)
-          else go rest' (Token.var v :: acc)
-        else
-          go rest acc
-  go s.toList []
-
-
-def expandMacro (f : Formula) (params : List String) (args : List String) : Formula :=
-  let rec goVar (v : Var) : Var :=
-    match v with
-    | Var.free s =>
-      match params.zip args |>.find? (fun (k, _) => k == s) with
-      | some (_, v') => Var.free v'
-      | none => v
-    | _ => v
-  let goAtomic (a : Atomic) : Atomic :=
-    match a with
-    | Atomic.eq x y => Atomic.eq (goVar x) (goVar y)
-    | Atomic.mem x y => Atomic.mem (goVar x) (goVar y)
-    | _ => a
-  let rec go (f : Formula) : Formula :=
-    match f with
-    | Formula.atom a => Formula.atom (goAtomic a)
-    | Formula.neg p => Formula.neg (go p)
-    | Formula.conj p q => Formula.conj (go p) (go q)
-    | Formula.disj p q => Formula.disj (go p) (go q)
-    | Formula.impl p q => Formula.impl (go p) (go q)
-    | Formula.univ n x p => Formula.univ n x (go p)
-    | Formula.comp n x p => Formula.comp n x (go p)
-  go f
-
-partial def parseArgs (toks : List Token) (acc : List String) : Option (List String × List Token) :=
-  match toks with
-  | Token.rparen :: rest => some (acc.reverse, rest)
-  | Token.var x :: Token.rparen :: rest => some ((x :: acc).reverse, rest)
-  | Token.var x :: Token.comma :: rest => parseArgs rest (x :: acc)
-  | _ => none
-
-partial def parseAtomic (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match toks with
-  | Token.var x :: Token.lt :: Token.var y :: rest => some (Formula.atom (Atomic.lt (Var.free x) (Var.free y)), rest)
-  | Token.var x :: Token.eq :: Token.var y :: rest => some (Formula.atom (Atomic.eq (Var.free x) (Var.free y)), rest)
-  | Token.var x :: Token.mem :: Token.var y :: rest => some (Formula.atom (Atomic.mem (Var.free x) (Var.free y)), rest)
-  | Token.var f :: Token.lparen :: rest =>
-      match parseArgs rest [] with
-      | some (args, rest') =>
-          match macros.find? (fun (k, _, _) => k == f) with
-          | some (_, params, formula) =>
-              if params.length == args.length then
-                some (expandMacro formula params args, rest')
-              else none
-          | none => none
-      | none => none
-  | Token.var x :: rest => some (Formula.atom (Atomic.eq (Var.free x) (Var.free x)), rest) -- fallback for propositions
-  | _ => none
-
-mutual
-partial def parsePrimary (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match toks with
-  | Token.neg :: rest =>
-      match parsePrimary rest macros with
-      | some (f, rest') => some (Formula.neg f, rest')
-      | none => none
-  | Token.forall_tok :: Token.var x :: Token.comma :: rest =>
-      match parseIff rest macros with
-      | some (f, rest') => some (Formula.univ 0 x f, rest')
-      | none => none
-  | Token.exists_tok :: Token.var x :: Token.comma :: rest =>
-      -- Emulated via ~forall x, ~P
-      match parseIff rest macros with
-      | some (f, rest') => some (Formula.neg (Formula.univ 0 x (Formula.neg f)), rest')
-      | none => none
-  | Token.lparen :: rest =>
-      match parseIff rest macros with
-      | some (f, Token.rparen :: rest') => some (f, rest')
-      | _ => none
-  | Token.lbrace :: Token.var x :: Token.bar :: rest =>
-      match parseIff rest macros with
-      | some (f, Token.rbrace :: rest') => some (Formula.comp 0 x f, rest')
-      | _ => none
-  | _ => parseAtomic toks macros
-
-partial def parseConj (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match parsePrimary toks macros with
-  | some (f1, Token.conj :: rest) =>
-      match parseConj rest macros with
-      | some (f2, rest') => some (Formula.conj f1 f2, rest')
-      | none => none
-  | res => res
-
-partial def parseDisj (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match parseConj toks macros with
-  | some (f1, Token.disj :: rest) =>
-      match parseDisj rest macros with
-      | some (f2, rest') => some (Formula.disj f1 f2, rest')
-      | none => none
-  | res => res
-
-partial def parseImpl (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match parseDisj toks macros with
-  | some (f1, Token.impl :: rest) =>
-      match parseImpl rest macros with
-      | some (f2, rest') => some (Formula.impl f1 f2, rest')
-      | none => none
-  | res => res
-
-partial def parseIff (toks : List Token) (macros : List (String × List String × Formula)) : Option (Formula × List Token) :=
-  match parseImpl toks macros with
-  | some (f1, Token.iff :: rest) =>
-      match parseIff rest macros with
-      | some (f2, rest') => some (Formula.conj (Formula.impl f1 f2) (Formula.impl f2 f1), rest')
-      | none => none
-  | res => res
-end
-
-partial def parseFormula (s : String) (macros : List (String × List String × Formula)) : Option Formula :=
-  match parseIff (tokenize s) macros with
-  | some (f, []) => some f
-  | _ => none
 
 --------------------------------------------------------------------------------
 -- COMMAND LOOP
@@ -208,12 +39,17 @@ def formatVarUI : Var → String
 partial def formatFormulaUI : Formula → String
   | Formula.atom (Atomic.eq x y) => s!"{formatVarUI x} = {formatVarUI y}"
   | Formula.atom (Atomic.mem x y) => s!"{formatVarUI x} e {formatVarUI y}"
+  | Formula.atom (Atomic.lt x y) => s!"{formatVarUI x} < {formatVarUI y}"
+  | Formula.atom (Atomic.qpair p x y) => s!"QPair({formatVarUI p}, {formatVarUI x}, {formatVarUI y})"
+  | Formula.atom (Atomic.qproj1 z p) => s!"QProj1({formatVarUI z}, {formatVarUI p})"
+  | Formula.atom (Atomic.qproj2 z p) => s!"QProj2({formatVarUI z}, {formatVarUI p})"
   | Formula.atom a => reprStr a
   | Formula.neg f => s!"~{formatFormulaUI f}"
   | Formula.conj f1 f2 => s!"({formatFormulaUI f1} /\\ {formatFormulaUI f2})"
   | Formula.disj f1 f2 => s!"({formatFormulaUI f1} \\/ {formatFormulaUI f2})"
   | Formula.impl f1 f2 => s!"({formatFormulaUI f1} -> {formatFormulaUI f2})"
   | Formula.univ _ x f => s!"forall {x}. {formatFormulaUI f}"
+  | Formula.exist _ x f => s!"exists {x}. {formatFormulaUI f}"
   | Formula.comp _ x f => "{ " ++ x ++ " | " ++ formatFormulaUI f ++ " }"
 
 def printState (ps : ProofState) : String :=

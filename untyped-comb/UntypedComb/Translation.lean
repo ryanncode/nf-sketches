@@ -45,6 +45,7 @@ def translateFormula : Formula → Comb
   | Formula.disj f1 f2 => Comb.app (Comb.app orComb (translateFormula f1)) (translateFormula f2)
   | Formula.impl f1 f2 => Comb.app (Comb.app (Comb.var "IMPL") (translateFormula f1)) (translateFormula f2)
   | Formula.univ _ s f => Comb.app (Comb.app (Comb.var "UNIV") (Comb.var s)) (translateFormula f)
+  | Formula.exist _ s f => Comb.app (Comb.app (Comb.var "EXIST") (Comb.var s)) (translateFormula f)
   | Formula.comp _ s f => Comb.app (Comb.app (Comb.var "COMP") (Comb.var s)) (translateFormula f)
 
 -- Extract genuine integer weights from the StratificationWitness
@@ -55,9 +56,9 @@ def getWeightFromWitness (w : StratificationWitness) (scope : Nat) (v : Var) : I
 def buildDynamicDistanceMap (w : StratificationWitness) (scope : Nat) : Comb → Option Int
   | Comb.var s =>
       if s.startsWith "_" then
-        -- it's a bound variable like _0
-        let n := (s.drop 1).toNat!
-        some (getWeightFromWitness w scope (Var.bound n))
+        match (s.drop 1).toString.toNat? with
+        | some n => some (getWeightFromWitness w scope (Var.bound n))
+        | none => some (getWeightFromWitness w scope (Var.free s))
       else
         some (getWeightFromWitness w scope (Var.free s))
   | Comb.t_inject c =>

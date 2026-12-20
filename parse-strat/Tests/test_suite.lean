@@ -56,12 +56,17 @@ def test_transitive : Formula :=
   conj (mem "x" "y") (conj (mem "y" "z") (mem "z" "w"))
 
 --------------------------------------------------------------------------------
--- 3. DNF Branching and Partial Success
+-- 3. Strict Conjunctive Disjunction (1A: No DNF Partial-Success Loophole)
 --------------------------------------------------------------------------------
 -- (x ∈ y ∧ y ∈ z) ∨ (x ∈ x)
--- Stratifiable because the left branch contains no negative cycles.
-def test_disj_success : Formula :=
+-- Unstratifiable because all atomic constraints in a scope must stratify together.
+def test_disj_unstrat : Formula :=
   disj (conj (mem "x" "y") (mem "y" "z")) (mem "x" "x")
+
+-- V ∈ V passes under default SC config (V pre-registered outside comprehensions),
+-- fails under strict mode, while undeclared x ∈ x fails under both.
+def test_v_in_v : Formula := mem "V" "V"
+def test_comp_v_in_v : Formula := Formula.comp 1 "V" (mem "V" "V")
 
 --------------------------------------------------------------------------------
 -- 4. Implication and Negation Semantics
@@ -130,7 +135,9 @@ def test_dynamic_soundness : Formula :=
 #eval! IO.print (assertTest "Base Mem" test_base_mem true)
 #eval! IO.print (assertTest "Base Eq" test_base_eq true)
 #eval! IO.print (assertTest "Transitive Shift" test_transitive true)
-#eval! IO.print (assertTest "DNF Partial Success" test_disj_success true)
+#eval! IO.print (assertTest "Strict Conjunctive Disjunction Rejects x in x" test_disj_unstrat false)
+#eval! IO.print (assertTest "Universal Set V in V (Default SC)" test_v_in_v true)
+#eval! IO.print (assertTest "Comprehension {V | V in V} Rejected" test_comp_v_in_v false)
 #eval! IO.print (assertTest "Negation Push" test_neg_conj true)
 #eval! IO.print (assertTest "Implication" test_impl true)
 #eval! IO.print (assertTest "Universal" test_univ true)
