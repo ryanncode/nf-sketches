@@ -382,9 +382,31 @@ def main (args : List String) : IO Unit := do
   if args.contains "--ingest-smt" then
     let stdin ← IO.getStdin
     let content ← stdin.readToEnd
-    let smt := parseSmtLib content
-    performEquivalenceCheck smt
+    let ok ← performEquivalenceCheck content
+    if !ok then
+      IO.Process.exit 1
     return ()
+
+  if args.length >= 2 && (args[0]! == "--eval" || args[0]! == "--eval-strict") then
+    let strict := args[0]! == "--eval-strict"
+    let formulaStr := String.intercalate " " args.tail
+    let cfg := if strict then EvalConfig.strict else EvalConfig.default
+    match parseFormulaChecked formulaStr [] with
+    | Except.error e =>
+        IO.eprintln s!"Parse Error: {e}"
+        IO.Process.exit 2
+    | Except.ok f =>
+        match checkStratCertified cfg f with
+        | StratCert.valid w =>
+            IO.println s!"Stratification successful. Witness: {formatWitness w}"
+            return ()
+        | StratCert.invalid cyc =>
+            let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
+            IO.eprintln s!"Extensionality Collision: {formatDetailedCycleSandbox verts cyc}"
+            IO.Process.exit 1
+        | StratCert.uncertified msg =>
+            IO.eprintln s!"Uncertified: {msg}"
+            IO.Process.exit 3
 
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout

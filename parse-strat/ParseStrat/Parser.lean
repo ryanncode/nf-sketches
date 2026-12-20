@@ -85,7 +85,6 @@ def tokenizeChecked (s : String) (maxBytes : Nat := 50000) (maxTokens : Nat := 1
                 if v == "forall" then Token.forall_tok
                 else if v == "exists" then Token.exists_tok
                 else if v == "in" || v == "e" then Token.mem
-                else if v == "subset" then Token.subset
                 else Token.var v
               go fuel' rest' (tok :: acc) (count + 1)
             else
@@ -211,6 +210,7 @@ private def wrapGuard (g : Option Formula) (body : Formula) : Formula :=
 
 private def isRelTok : Option Token → Bool
   | some Token.eq | some Token.mem | some Token.lt | some Token.subset => true
+  | some (Token.var s) => s == "subset"
   | _ => false
 
 mutual
@@ -339,7 +339,7 @@ partial def parseRelationWithLhs (lhs : ParsedTerm) : ParseM Formula := do
     | some Token.eq => pure (Formula.atom (Atomic.eq lhs.var rhs.var))
     | some Token.mem => pure (Formula.atom (Atomic.mem lhs.var rhs.var))
     | some Token.lt => pure (Formula.atom (Atomic.lt lhs.var rhs.var))
-    | some Token.subset => do
+    | some Token.subset | some (Token.var "subset") => do
         let scopeId ← freshScope
         let v1 := shiftBoundVar lhs.var 1
         let v2 := shiftBoundVar rhs.var 1
