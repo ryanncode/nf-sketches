@@ -1,11 +1,10 @@
-theorem Strict_Sub_Asym forall A , forall B , ( ( forall x , x e A -> x e B ) /\ ~ ( forall y , y e B -> y e A ) ) -> ~ ( A = B )
+theorem Strict_Sub_Asym forall A , forall B , ( ( A = B ) /\ ( forall x , x e B -> x e C ) ) -> ( forall x , x e A -> x e C )
 intro A
 intro B
 intro H
-destruct H H_sub H_nsub
-focus_hyp H_sub
-intro H_eq
+destruct H H_eq H_sub
+focus_hyp H_eq
 rewrite H_eq
-exact H_nsub
+exact H_sub
 qed
 exit

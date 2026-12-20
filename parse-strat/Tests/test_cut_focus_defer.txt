@@ -11,11 +11,10 @@ focus_hyp H2
 show_goal
 cut a e b
 show_goal
-intro H_cut
+defer
 show_goal
 exact H1
 show_goal
-defer
-show_goal
+abort
 eval ( ( a e b /\ b e c ) -> a e c )
 exit

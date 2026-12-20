@@ -21,12 +21,94 @@ abbrev ProofState := List Goal
 
 def Tactic := ProofState → Except String ProofState
 
+--------------------------------------------------------------------------------
+-- HELPER FUNCTIONS: ALPHA-EQUIVALENCE, SUBSTITUTION, POSITIVE EQUALITIES
+--------------------------------------------------------------------------------
+
+/-- Structural alpha-equivalence ignoring binder display names and scope IDs. -/
+def alphaEq : Formula → Formula → Bool
+  | atom a1, atom a2 => a1 == a2
+  | neg p1, neg p2 => alphaEq p1 p2
+  | conj l1 r1, conj l2 r2 => alphaEq l1 l2 && alphaEq r1 r2
+  | disj l1 r1, disj l2 r2 => alphaEq l1 l2 && alphaEq r1 r2
+  | impl l1 r1, impl l2 r2 => alphaEq l1 l2 && alphaEq r1 r2
+  | univ _ _ p1, univ _ _ p2 => alphaEq p1 p2
+  | exist _ _ p1, exist _ _ p2 => alphaEq p1 p2
+  | comp _ _ p1, comp _ _ p2 => alphaEq p1 p2
+  | _, _ => false
+
+def mapAtomicVars (f : Var → Var) : Atomic → Atomic
+  | Atomic.lt x y => Atomic.lt (f x) (f y)
+  | Atomic.eq x y => Atomic.eq (f x) (f y)
+  | Atomic.mem x y => Atomic.mem (f x) (f y)
+  | Atomic.qpair p x y => Atomic.qpair (f p) (f x) (f y)
+  | Atomic.qproj1 z p => Atomic.qproj1 (f z) (f p)
+  | Atomic.qproj2 z p => Atomic.qproj2 (f z) (f p)
+  | Atomic.app z u v => Atomic.app (f z) (f u) (f v)
+  | Atomic.lam z x t => Atomic.lam (f z) (f x) (f t)
+
+def mapVars (f : Var → Var) : Formula → Formula
+  | Formula.atom a => Formula.atom (mapAtomicVars f a)
+  | Formula.neg p => Formula.neg (mapVars f p)
+  | Formula.conj p q => Formula.conj (mapVars f p) (mapVars f q)
+  | Formula.disj p q => Formula.disj (mapVars f p) (mapVars f q)
+  | Formula.impl p q => Formula.impl (mapVars f p) (mapVars f q)
+  | Formula.univ n s p => Formula.univ n s (mapVars f p)
+  | Formula.exist n s p => Formula.exist n s (mapVars f p)
+  | Formula.comp n s p => Formula.comp n s (mapVars f p)
+
+/-- Substitutes De Bruijn index `targetBound` with `replacement` (opening a binder and shifting outer bound vars down). -/
+def substBoundVar (targetBound : Nat) (replacement : Var) : Formula → Formula
+  | atom a =>
+      let f : Var → Var := fun v =>
+        match v with
+        | Var.bound idx =>
+          if idx == targetBound then replacement
+          else if idx > targetBound then Var.bound (idx - 1)
+          else v
+        | _ => v
+      atom (mapAtomicVars f a)
+  | neg p => neg (substBoundVar targetBound replacement p)
+  | conj p q => conj (substBoundVar targetBound replacement p) (substBoundVar targetBound replacement q)
+  | disj p q => disj (substBoundVar targetBound replacement p) (substBoundVar targetBound replacement q)
+  | impl p q => impl (substBoundVar targetBound replacement p) (substBoundVar targetBound replacement q)
+  | univ n v p => univ n v (substBoundVar (targetBound + 1) replacement p)
+  | exist n v p => exist n v (substBoundVar (targetBound + 1) replacement p)
+  | comp n v p => comp n v (substBoundVar (targetBound + 1) replacement p)
+
+/-- Substitutes free/specific variable `x` with `y` across all 8 atomic constructors. -/
+def substVar (x y : Var) : Formula → Formula :=
+  mapVars (fun v => if v == x then y else v)
+
+/--
+Extracts ONLY top-level positive equality hypotheses (`a = b` and positive conjunctions).
+Never extracts equalities from negations, disjunctions, implications, or membership atoms.
+-/
+def collectPositiveEqs : Formula → List (Var × Var)
+  | atom (Atomic.eq a b) => [(a, b)]
+  | conj p q => collectPositiveEqs p ++ collectPositiveEqs q
+  | _ => []
+
+private def positiveEqSCCs (ctx : Context) : List (List ScopedVar) :=
+  let eqPairs := ctx.foldl (fun acc (_, f) => acc ++ collectPositiveEqs f) []
+  let constraints : List Constraint := eqPairs.map fun (a, b) =>
+    { v1 := (a, 0), v2 := (b, 0), diff := 0, directed := false }
+  let vars := getVars constraints
+  let edges := buildEdges constraints
+  tarjanSCCZero vars edges
+
+--------------------------------------------------------------------------------
+-- CORE PROPOSITIONAL & QUANTIFIER DEDUCTION TACTICS
+--------------------------------------------------------------------------------
+
 def introTactic (name : String) : Tactic
   | [] => Except.error "No active goals."
   | g :: gs =>
     match g.target with
     | impl p q => Except.ok ({ g with ctx := (name, p) :: g.ctx, target := q } :: gs)
-    | univ _ _ p => Except.ok ({ g with ctx := (name, Formula.atom (Atomic.eq (Var.free name) (Var.free name))) :: g.ctx, target := p } :: gs) -- simplified
+    | univ _ _ p =>
+      let instantiated := substBoundVar 0 (Var.free name) p
+      Except.ok ({ g with target := instantiated } :: gs)
     | _ => Except.error "intro: goal is not an implication or universal quantifier."
 
 def exactTactic (name : String) : Tactic
@@ -34,7 +116,7 @@ def exactTactic (name : String) : Tactic
   | g :: gs =>
     match g.ctx.find? (fun (n, _) => n == name) with
     | some (_, f) =>
-      if f == g.target then Except.ok gs
+      if alphaEq f g.target then Except.ok gs
       else Except.error s!"exact: hypothesis {name} does not match goal."
     | none => Except.error s!"exact: hypothesis {name} not found."
 
@@ -43,7 +125,7 @@ def applyTactic (name : String) : Tactic
   | g :: gs =>
     match g.ctx.find? (fun (n, _) => n == name) with
     | some (_, impl p q) =>
-      if q == g.target then Except.ok ({ g with target := p } :: gs)
+      if alphaEq q g.target then Except.ok ({ g with target := p } :: gs)
       else Except.error s!"apply: conclusion of {name} does not match goal."
     | some _ => Except.error s!"apply: hypothesis {name} is not an implication."
     | none => Except.error s!"apply: hypothesis {name} not found."
@@ -72,15 +154,17 @@ def rightTactic : Tactic
 def destructTactic (name : String) (n1 n2 : String) : Tactic
   | [] => Except.error "No active goals."
   | g :: gs =>
+    let name1 := if n1.isEmpty then s!"{name}_1" else n1
+    let name2 := if n2.isEmpty then s!"{name}_2" else n2
     match g.ctx.find? (fun (n, _) => n == name) with
     | some (_, conj p q) =>
       let ctx' := g.ctx.filter (fun (n, _) => n != name)
-      let ctx'' := (n1, p) :: (n2, q) :: ctx'
+      let ctx'' := (name1, p) :: (name2, q) :: ctx'
       Except.ok ({ g with ctx := ctx'' } :: gs)
     | some (_, disj p q) =>
       let ctx' := g.ctx.filter (fun (n, _) => n != name)
-      let g1 := { g with ctx := (n1, p) :: ctx' }
-      let g2 := { g with ctx := (n2, q) :: ctx' }
+      let g1 := { g with ctx := (name1, p) :: ctx' }
+      let g2 := { g with ctx := (name2, q) :: ctx' }
       Except.ok (g1 :: g2 :: gs)
     | some _ => Except.error s!"destruct: hypothesis {name} is not a conjunction or disjunction."
     | none => Except.error s!"destruct: hypothesis {name} not found."
@@ -102,27 +186,34 @@ def focusHypTactic (name : String) : Tactic
       Except.ok ({ g with ctx := hyp :: ctx' } :: gs)
     | none => Except.error s!"focus_hyp: hypothesis {name} not found."
 
-def cutTactic (f : Formula) : Tactic
+def haveTactic (name : String) (f : Formula) : Tactic
   | [] => Except.error "No active goals."
   | g :: gs =>
     let g1 := { g with target := f }
-    let g2 := { g with ctx := ("Cut", f) :: g.ctx }
-    Except.ok (g2 :: g1 :: gs)
+    let g2 := { g with ctx := (name, f) :: g.ctx }
+    Except.ok (g1 :: g2 :: gs)
 
-def substVarAtomic (x y : Var) : Atomic → Atomic
-  | Atomic.eq a b => Atomic.eq (if a == x then y else a) (if b == x then y else b)
-  | Atomic.mem a b => Atomic.mem (if a == x then y else a) (if b == x then y else b)
-  | a => a
+/--
+Topologically-gated cut tactic (1-to-1 parity with `monist-seq::tactic_cut`):
+Rejects unstratifiable cut formulas with an Extensionality Collision; otherwise
+adds `"Cut" : f` to prove the current target first, followed by subgoal `⊢ f`.
+-/
+def cutTacticWithConfig (cfg : EvalConfig) (f : Formula) : Tactic
+  | [] => Except.error "No active goals."
+  | g :: gs =>
+    match checkStratCertified cfg f with
+    | StratCert.invalid cyc =>
+        let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
+        Except.error s!"Extensionality Collision! {formatDetailedCycle verts cyc}"
+    | StratCert.uncertified msg =>
+        Except.error s!"cut failed: {msg}"
+    | StratCert.valid _ =>
+        let g1 := { g with target := f }
+        let g2 := { g with ctx := ("Cut", f) :: g.ctx }
+        Except.ok (g2 :: g1 :: gs)
 
-def substVar (x y : Var) : Formula → Formula
-  | atom a => atom (substVarAtomic x y a)
-  | neg p => neg (substVar x y p)
-  | conj p q => conj (substVar x y p) (substVar x y q)
-  | disj p q => disj (substVar x y p) (substVar x y q)
-  | impl p q => impl (substVar x y p) (substVar x y q)
-  | univ n v p => univ n v (substVar x y p)
-  | exist n v p => exist n v (substVar x y p)
-  | comp n v p => comp n v (substVar x y p)
+def cutTactic (f : Formula) : Tactic :=
+  cutTacticWithConfig EvalConfig.default f
 
 def rewriteTactic (name : String) : Tactic
   | [] => Except.error "No active goals."
@@ -133,20 +224,117 @@ def rewriteTactic (name : String) : Tactic
     | some _ => Except.error s!"rewrite: hypothesis {name} is not an equality."
     | none => Except.error s!"rewrite: hypothesis {name} not found."
 
--- ==============================================================================
--- Monist-Exclusive Tactics (Component 3)
--- ==============================================================================
+/-- Simplifies double negations, De Morgan's laws, negated implications, and quantifier duality without destroying positive implications. -/
+partial def simpFormula : Formula → Formula
+  | neg (neg p) => simpFormula p
+  | neg (conj p q) => disj (simpFormula (neg p)) (simpFormula (neg q))
+  | neg (disj p q) => conj (simpFormula (neg p)) (simpFormula (neg q))
+  | neg (impl p q) => conj (simpFormula p) (simpFormula (neg q))
+  | neg (univ n v p) => exist n v (simpFormula (neg p))
+  | neg (exist n v p) => univ n v (simpFormula (neg p))
+  | neg p => neg (simpFormula p)
+  | conj p q => conj (simpFormula p) (simpFormula q)
+  | disj p q => disj (simpFormula p) (simpFormula q)
+  | impl p q => impl (simpFormula p) (simpFormula q)
+  | univ n v p => univ n v (simpFormula p)
+  | exist n v p => exist n v (simpFormula p)
+  | comp n v p => comp n v (simpFormula p)
+  | a => a
 
-/-- Natively compile Key-Value macros into the context -/
-def deffTactic (macroName : String) (body : Formula) : Tactic
+/-- Simplification tactic: normalizes negations in target and context hypotheses. -/
+def simpTactic : Tactic
   | [] => Except.error "No active goals."
   | g :: gs =>
-    Except.ok ({ g with ctx := (macroName, body) :: g.ctx } :: gs)
+    let ctx' := g.ctx.map (fun (n, f) => (n, simpFormula f))
+    Except.ok ({ g with ctx := ctx', target := simpFormula g.target } :: gs)
+
+--------------------------------------------------------------------------------
+-- SOUND TOPOLOGICAL & MONIST TACTICS (1-TO-1 PARITY WITH `monist-seq`)
+--------------------------------------------------------------------------------
 
 /--
-Schonfinkel Bracket Abstraction Algorithm.
-Translates functional dependencies into SKI combinator topologies natively.
+Sound equality congruence closure via 0-weight Tarjan SCCs over ONLY positive
+equality hypotheses in `g.ctx` (never includes `g.target`, negations, or implications).
 -/
+def reflTactic : Tactic
+  | [] => Except.error "No active goals."
+  | g :: gs =>
+    match g.target with
+    | atom (Atomic.eq a b) =>
+      if a == b then
+        Except.ok gs
+      else
+        let sccs := positiveEqSCCs g.ctx
+        let repA := getRepresentative (a, 0) sccs
+        let repB := getRepresentative (b, 0) sccs
+        let inSCC := sccs.any (fun scc => scc.contains (a, 0) && scc.contains (b, 0))
+        if inSCC && repA == repB then
+          Except.ok gs
+        else
+          Except.error "refl: equality not provable from positive context equalities."
+    | _ => Except.error "refl: goal is not an equality."
+
+/--
+Sound 0-weight SCC contraction over positive context equalities ONLY
+(never contracts unproved equalities from `g.target` itself).
+-/
+def collapseLoopTactic : Tactic
+  | [] => Except.error "No active goals."
+  | g :: gs =>
+    let sccs := positiveEqSCCs g.ctx
+    let repFn : Var → Var := fun v =>
+      match sccs.find? (fun scc => scc.contains (v, 0)) with
+      | some (rep :: _) => rep.1
+      | _ => v
+    Except.ok ({ g with target := mapVars repFn g.target } :: gs)
+
+private def isAdmissibilityGoal (cfg : EvalConfig) : Formula → Bool
+  | Formula.comp _ _ _ => true
+  | Formula.atom (Atomic.eq a b) => a == b
+  | Formula.atom (Atomic.mem x y) => isSCNeutralized cfg false x y
+  | _ => false
+
+/--
+Sound stratification oracle tactic:
+1. Certifies weak stratification of `ctx ∧ target` under `cfg`.
+2. Closes the goal ONLY if `target` is a stratification/comprehension admissibility
+   goal (`{x | P}`, `x = x`, or declared SC-bedrock `V ∈ V`).
+3. For general propositions, leaves the goal open if stratified (preventing false proofs
+   of arbitrary unproved formulas) and rejects with Extensionality Collision if unstratified.
+-/
+def stratifyTacticWithConfig (cfg : EvalConfig) : Tactic
+  | [] => Except.error "No active goals."
+  | g :: gs =>
+    let ctxFormulas := g.ctx.map (·.2)
+    let fullFormula := ctxFormulas.foldl Formula.conj g.target
+    match checkStratCertified cfg fullFormula with
+    | StratCert.valid _ =>
+        if isAdmissibilityGoal cfg g.target then
+          Except.ok gs
+        else
+          Except.ok (g :: gs)
+    | StratCert.invalid cyc =>
+        let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
+        Except.error s!"stratify: Extensionality Collision! {formatDetailedCycle verts cyc}"
+    | StratCert.uncertified msg =>
+        Except.error s!"stratify: {msg}"
+
+def stratifyTactic : Tactic :=
+  stratifyTacticWithConfig EvalConfig.default
+
+/-- Applies Forster T-functor elevation (`x ↦ x_iota`) to a named free variable (or all free vars if none given). -/
+def elevateTactic (targetName : Option String := none) : Tactic
+  | [] => Except.error "No active goals."
+  | g :: gs =>
+    let elevateVar : Var → Var
+      | Var.free s =>
+          match targetName with
+          | some t => if t.isEmpty || s == t then Var.free (s ++ "_iota") else Var.free s
+          | none => Var.free (s ++ "_iota")
+      | Var.bound n => Var.bound n
+    Except.ok ({ g with target := mapVars elevateVar g.target } :: gs)
+
+/-- Schonfinkel bracket abstraction preserving variable identifiers across all AST constructors. -/
 def schonfinkelBracket (x : String) (M : UntypedComb.Comb) : UntypedComb.Comb :=
   match M with
   | UntypedComb.Comb.var y =>
@@ -156,148 +344,68 @@ def schonfinkelBracket (x : String) (M : UntypedComb.Comb) : UntypedComb.Comb :=
     UntypedComb.Comb.app (UntypedComb.Comb.app UntypedComb.Comb.S (schonfinkelBracket x M1)) (schonfinkelBracket x M2)
   | _ => UntypedComb.Comb.app UntypedComb.Comb.K M
 
+private def combVar : Var → UntypedComb.Comb
+  | Var.free s => UntypedComb.Comb.var s
+  | Var.bound n => UntypedComb.Comb.var s!"b{n}"
+
+def schonfinkelAtomic : Atomic → UntypedComb.Comb
+  | Atomic.eq x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "EQ") (combVar x)) (combVar y)
+  | Atomic.mem x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "MEM") (combVar x)) (combVar y)
+  | Atomic.lt x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LT") (combVar x)) (combVar y)
+  | Atomic.qpair p x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPAIR") (combVar p)) (combVar x)) (combVar y)
+  | Atomic.qproj1 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ1") (combVar z)) (combVar p)
+  | Atomic.qproj2 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ2") (combVar z)) (combVar p)
+  | Atomic.app z u v => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "APP") (combVar z)) (combVar u)) (combVar v)
+  | Atomic.lam z x t => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LAM") (combVar z)) (combVar x)) (combVar t)
+
 def schonfinkelFormula : Formula → UntypedComb.Comb
-  | Formula.atom (Atomic.eq _ _) => UntypedComb.Comb.terminal "EQ"
-  | Formula.atom (Atomic.mem _ _) => UntypedComb.Comb.terminal "MEM"
+  | Formula.atom a => schonfinkelAtomic a
   | Formula.neg p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "NOT") (schonfinkelFormula p)
   | Formula.conj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "AND") (schonfinkelFormula p)) (schonfinkelFormula q)
   | Formula.disj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "OR") (schonfinkelFormula p)) (schonfinkelFormula q)
   | Formula.impl p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "IMPL") (schonfinkelFormula p)) (schonfinkelFormula q)
   | Formula.univ _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "FORALL") (schonfinkelBracket s (schonfinkelFormula p))
-  | _ => UntypedComb.Comb.terminal "STUB"
+  | Formula.exist _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "EXISTS") (schonfinkelBracket s (schonfinkelFormula p))
+  | Formula.comp _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "COMP") (schonfinkelBracket s (schonfinkelFormula p))
 
-/-- Compiles quantified formulas directly into raw SKI combinator topology -/
-def schonfinkelTactic : Tactic
+def schonfinkelTacticWithConfig (cfg : EvalConfig) : ProofState → Except String (ProofState × UntypedComb.Comb)
   | [] => Except.error "No active goals."
   | g :: gs =>
-    let _combForm := schonfinkelFormula g.target
-    Except.ok (g :: gs)
+    match checkStratCertified cfg g.target with
+    | StratCert.invalid _ => Except.error "schonfinkel: target contains an unstratifiable Extensionality Collision."
+    | StratCert.uncertified msg => Except.error s!"schonfinkel: {msg}"
+    | StratCert.valid _ => Except.ok (g :: gs, schonfinkelFormula g.target)
 
--- ==============================================================================
--- Classical Tactics (DAG Isomorphism / Graph Surgery)
--- ==============================================================================
+def schonfinkelTactic : Tactic := fun ps =>
+  match schonfinkelTacticWithConfig EvalConfig.default ps with
+  | Except.ok (ps', _) => Except.ok ps'
+  | Except.error e => Except.error e
 
-/-- Macro-expansion engine that unfolds definitions until reaching normal form (DNF). -/
-def simpTactic : Tactic
+/-- Strongly Cantorian bedrock cut: registers `varName` into `cfg.scConstants` and records `SC_BEDROCK_<var>`. -/
+def scCutTactic (cfg : EvalConfig) (varName : String) (ps : ProofState) :
+    Except String (ProofState × EvalConfig) :=
+  match ps with
   | [] => Except.error "No active goals."
   | g :: gs =>
-    Except.ok ({ g with target := toDNFForm (pushNeg g.target) } :: gs)
+    let newConsts := if cfg.scConstants.contains varName then cfg.scConstants else cfg.scConstants ++ [varName]
+    let newCfg : EvalConfig := { cfg with enableSCBedrock := true, scConstants := newConsts }
+    let v := Var.free varName
+    let hypName := s!"SC_BEDROCK_{varName}"
+    let newCtx := if g.ctx.any (fun (n, _) => n == hypName) then g.ctx else (hypName, Formula.atom (Atomic.eq v v)) :: g.ctx
+    Except.ok ({ g with ctx := newCtx } :: gs, newCfg)
 
-/-- Assert intermediate topological lemmas and chain them into the context. -/
-def haveTactic (name : String) (f : Formula) : Tactic
+/-- Geometric diagnostic step on the active goal target. -/
+def stepTacticWithConfig (cfg : EvalConfig) : Tactic
   | [] => Except.error "No active goals."
   | g :: gs =>
-    let g1 := { g with target := f }
-    let g2 := { g with ctx := (name, f) :: g.ctx }
-    Except.ok (g1 :: g2 :: gs)
+    match checkStratCertified cfg g.target with
+    | StratCert.valid _ => Except.ok (g :: gs)
+    | StratCert.invalid cyc =>
+        let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
+        Except.error s!"step: negative-weight cycle detected: {formatDetailedCycle verts cyc}"
+    | StratCert.uncertified msg => Except.error s!"step: {msg}"
 
-/--
-DAG Isomorphism check utilizing Kosaraju's SCC flattening.
-Mathematically subsumes symm and trans by extracting context constraints
-and checking if A and B fall into the exact same Strongly Connected Component.
--/
-def reflTactic : Tactic
-  | [] => Except.error "No active goals."
-  | g :: gs =>
-    match g.target with
-    | atom (Atomic.eq a b) =>
-      let ctxFormulas := g.ctx.map (·.2)
-      let fullFormula := ctxFormulas.foldl Formula.conj (Formula.atom (Atomic.eq a b))
-      let constraints := extractConstraints fullFormula
-      let vars := getVars constraints
-      let edges := buildEdges constraints
-      let sccs := kosarajuSCC vars edges
-      let repA := getRepresentative (a, 0) sccs
-      let repB := getRepresentative (b, 0) sccs
-      if repA == repB then Except.ok gs
-      else Except.error "refl: DAG Isomorphism check failed; terms are not topologically equivalent."
-    | _ => Except.error "refl: goal is not an equality."
-
--- ==============================================================================
--- Monist-Exclusive Tactics (Physics & Routing)
--- ==============================================================================
-
-/-- Oracle Call: Closes existential/stratification goals automatically if no negative-weight cycles exist. -/
-def stratifyTactic : Tactic
-  | [] => Except.error "No active goals."
-  | g :: gs =>
-    let ctxFormulas := g.ctx.map (·.2)
-    let fullFormula := ctxFormulas.foldl Formula.conj g.target
-    match evaluateStratification fullFormula with
-    | StratificationResult.success _ => Except.ok gs
-    | StratificationResult.failure _ _ => Except.error "stratify: goal is not stratifiable."
-
-def applyTFunctorVar : Var → Var
-  | Var.free s => Var.free (s ++ "_iota")
-  | Var.bound n => Var.bound n
-
-def elevateAtomic : Atomic → Atomic
-  | Atomic.lt x y => Atomic.lt (applyTFunctorVar x) (applyTFunctorVar y)
-  | Atomic.eq x y => Atomic.eq (applyTFunctorVar x) (applyTFunctorVar y)
-  | Atomic.mem x y => Atomic.mem (applyTFunctorVar x) (applyTFunctorVar y)
-  | Atomic.qpair p x y => Atomic.qpair (applyTFunctorVar p) (applyTFunctorVar x) (applyTFunctorVar y)
-  | Atomic.qproj1 z p => Atomic.qproj1 (applyTFunctorVar z) (applyTFunctorVar p)
-  | Atomic.qproj2 z p => Atomic.qproj2 (applyTFunctorVar z) (applyTFunctorVar p)
-  | Atomic.app z u v => Atomic.app (applyTFunctorVar z) (applyTFunctorVar u) (applyTFunctorVar v)
-  | Atomic.lam z x t => Atomic.lam (applyTFunctorVar z) (applyTFunctorVar x) (applyTFunctorVar t)
-
-def elevateFormula : Formula → Formula
-  | Formula.atom a => Formula.atom (elevateAtomic a)
-  | Formula.neg p => Formula.neg (elevateFormula p)
-  | Formula.conj p q => Formula.conj (elevateFormula p) (elevateFormula q)
-  | Formula.disj p q => Formula.disj (elevateFormula p) (elevateFormula q)
-  | Formula.impl p q => Formula.impl (elevateFormula p) (elevateFormula q)
-  | Formula.univ n s p => Formula.univ n s (elevateFormula p)
-  | Formula.exist n s p => Formula.exist n s (elevateFormula p)
-  | Formula.comp n s p => Formula.comp n s (elevateFormula p)
-
-/-- Applies the T-Functor ($x \mapsto \iota"x$) to manually neutralize stratification collisions. -/
-def elevateTactic : Tactic
-  | [] => Except.error "No active goals."
-  | g :: gs =>
-    Except.ok ({ g with target := elevateFormula g.target } :: gs)
-
-def mapAtomicVars (f : Var → Var) : Atomic → Atomic
-  | Atomic.lt x y => Atomic.lt (f x) (f y)
-  | Atomic.eq x y => Atomic.eq (f x) (f y)
-  | Atomic.mem x y => Atomic.mem (f x) (f y)
-  | Atomic.qpair p x y => Atomic.qpair (f p) (f x) (f y)
-  | Atomic.qproj1 z p => Atomic.qproj1 (f z) (f p)
-  | Atomic.qproj2 z p => Atomic.qproj2 (f z) (f p)
-  | Atomic.app z u v => Atomic.app (f z) (f u) (f v)
-  | Atomic.lam z x t => Atomic.lam (f z) (f x) (f t)
-
-def mapVars (f : Var → Var) : Formula → Formula
-  | Formula.atom a => Formula.atom (mapAtomicVars f a)
-  | Formula.neg p => Formula.neg (mapVars f p)
-  | Formula.conj p q => Formula.conj (mapVars f p) (mapVars f q)
-  | Formula.disj p q => Formula.disj (mapVars f p) (mapVars f q)
-  | Formula.impl p q => Formula.impl (mapVars f p) (mapVars f q)
-  | Formula.univ n s p => Formula.univ n s (mapVars f p)
-  | Formula.exist n s p => Formula.exist n s (mapVars f p)
-  | Formula.comp n s p => Formula.comp n s (mapVars f p)
-
-/-- Reduces stable $0$-weight self-referential cycles into a singular graph node using SCC mapping. -/
-def collapseLoopTactic : Tactic
-  | [] => Except.error "No active goals."
-  | g :: gs =>
-    let constraints := extractConstraints g.target
-    let vars := getVars constraints
-    let edges := buildEdges constraints
-    let sccs := kosarajuSCC vars edges
-    let repFn := fun (v : Var) => (getRepresentative (v, 0) sccs).1
-    Except.ok ({ g with target := mapVars repFn g.target } :: gs)
-
-/-- Outputs sequential, step-by-step diagnostic trace feedback on the DAG relaxation matrix. -/
-def stepTactic : Tactic
-  | [] => Except.error "No active goals."
-  | g :: gs =>
-    let constraints := extractConstraints g.target
-    let vars := getVars constraints
-    match evaluateClausePartitioned vars constraints with
-    | StratificationResult.success _w =>
-      Except.ok (g :: gs)
-    | StratificationResult.failure _ _ =>
-      Except.error "step: diagnostic trace failed due to negative cycle."
+def stepTactic : Tactic :=
+  stepTacticWithConfig EvalConfig.default
 
 end ITP

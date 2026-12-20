@@ -6,8 +6,14 @@ intro H
 simp
 refl
 qed
-theorem Test_Stratify forall A, A e B
-intro A
+theorem Test_Stratify_Comp {x | x = x}
+stratify
+qed
+theorem Test_Universal_Bedrock V e V
+stratify
+qed
+theorem Test_Quine_SC Omega e Omega
+sc_cut Omega
 stratify
 qed
 theorem Test_Schonfinkel forall x, forall y, x e y
@@ -16,8 +22,11 @@ intro y
 elevate
 schonfinkel
 abort
-theorem Test_Loop X = X
+theorem Test_Loop (X = Y) -> (X = Y /\ Y = X)
+intro H
 collapse_loop
+split
+refl
 refl
 qed
 theorem Test_Have A = B -> A = B

@@ -21,21 +21,25 @@ def isSuccess (res : StratificationResult) : Bool :=
 def isFailure (res : StratificationResult) : Bool :=
   not (isSuccess res)
 
-def assertTest (name : String) (f : Formula) (expectSuccess : Bool) : String :=
+def assertTest (name : String) (f : Formula) (expectSuccess : Bool) : IO Bool := do
   match evaluateFullFormula f with
   | StratificationResult.success witness =>
       if expectSuccess then
-        s!"[PASS] {name}\n  Result: Stratifiable\n  Witness: {formatWitness witness}\n"
+        IO.println s!"[PASS] {name}\n  Result: Stratifiable\n  Witness: {formatWitness witness}"
+        return true
       else
-        s!"[FAIL] {name}\n  Expected Unstratifiable, but found valid assignment:\n  Witness: {formatWitness witness}\n"
+        IO.println s!"[FAIL] {name}\n  Expected Unstratifiable, but found valid assignment:\n  Witness: {formatWitness witness}"
+        return false
 
   | StratificationResult.failure cycle edges =>
       if not expectSuccess then
         let cycleDetail := formatDetailedCycleSandbox cycle edges
-        s!"[PASS] {name}\n  Result: Unstratifiable\n  {cycleDetail}\n"
+        IO.println s!"[PASS] {name}\n  Result: Unstratifiable\n  {cycleDetail}"
+        return true
       else
         let cycleDetail := formatDetailedCycleSandbox cycle edges
-        s!"[FAIL] {name}\n  Expected Stratifiable, but found contradiction:\n  {cycleDetail}\n"
+        IO.println s!"[FAIL] {name}\n  Expected Stratifiable, but found contradiction:\n  {cycleDetail}"
+        return false
 
 -- Override mem and eq to use Var.free
 def mem (x y : String) : Formula := Formula.atom (Atomic.mem (Var.free x) (Var.free y))
@@ -132,38 +136,77 @@ def test_dynamic_soundness : Formula :=
 -- Execution and Verification Assertions
 --------------------------------------------------------------------------------
 
-#eval! IO.print (assertTest "Base Mem" test_base_mem true)
-#eval! IO.print (assertTest "Base Eq" test_base_eq true)
-#eval! IO.print (assertTest "Transitive Shift" test_transitive true)
-#eval! IO.print (assertTest "Strict Conjunctive Disjunction Rejects x in x" test_disj_unstrat false)
-#eval! IO.print (assertTest "Universal Set V in V (Default SC)" test_v_in_v true)
-#eval! IO.print (assertTest "Comprehension {V | V in V} Rejected" test_comp_v_in_v false)
-#eval! IO.print (assertTest "Negation Push" test_neg_conj true)
-#eval! IO.print (assertTest "Implication" test_impl true)
-#eval! IO.print (assertTest "Universal" test_univ true)
+private def containsSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
 
-#eval! IO.print (assertTest "DNF Total Failure" paradox_all_fail false)
-#eval! IO.print (assertTest "Russell Paradox" paradox_russell false)
-#eval! IO.print (assertTest "2-Cycle" paradox_2cycle false)
-#eval! IO.print (assertTest "3-Cycle" paradox_3cycle false)
-#eval! IO.print (assertTest "Equality Cycle" paradox_eq_cycle false)
-
-#eval! IO.print (assertTest "Dynamic Soundness Partitioning" test_dynamic_soundness true)
-
-def runReplTest (name : String) (file : String) : IO Unit := do
+def runReplTest (name : String) (file : String) (expected : List String)
+    (forbidden : List String := ["Parse error", "Unknown tactic", "Unknown command", "not found", "does not match", "Proof is not complete", "Error:"]) : IO Bool := do
   let out ← IO.Process.output { cmd := "sh", args := #["-c", s!"lake exe parse-strat < {file}"] }
-  if out.exitCode == 0 then
-    IO.println s!"[PASS] REPL Test: {name}"
-  else
-    IO.println s!"[FAIL] REPL Test: {name}\n{out.stderr}\n{out.stdout}"
+  if out.exitCode != 0 then
+    IO.println s!"[FAIL] REPL Test: {name} (exit {out.exitCode})\n{out.stderr}\n{out.stdout}"
+    return false
+  let missing := expected.filter (fun s => !containsSubstr out.stdout s)
+  let bad := forbidden.filter (fun s => containsSubstr out.stdout s)
+  if !missing.isEmpty || !bad.isEmpty then
+    IO.println s!"[FAIL] REPL Test: {name}"
+    if !missing.isEmpty then IO.println s!"  Missing expected substrings: {reprStr missing}"
+    if !bad.isEmpty then IO.println s!"  Found forbidden substrings: {reprStr bad}"
+    IO.println s!"  Stdout:\n{out.stdout}"
+    return false
+  IO.println s!"[PASS] REPL Test: {name}"
+  return true
 
-#eval! runReplTest "SC Stability" "Tests/test_sc_stability.txt"
-#eval! runReplTest "Cut/Focus/Defer" "Tests/test_cut_focus_defer.txt"
-#eval! runReplTest "Collision on Cut" "Tests/test_cut_collision.txt"
-#eval! runReplTest "Strategic Cut" "Tests/test_strategic_cut.txt"
-#eval! runReplTest "Kuratowski Bounds" "Tests/test_kuratowski_bounds.txt"
-#eval! runReplTest "Quine Pair Injectivity" "Tests/test_q_injective.txt"
-#eval! runReplTest "Strict Subset Asymmetry" "Tests/test_strict_subset_asym.txt"
-#eval! runReplTest "Distributivity (L/R)" "Tests/test_distributivity_lr.txt"
-#eval! runReplTest "Subset Transitivity" "Tests/test_subset_transitivity.txt"
-#eval! runReplTest "Burali-Forti (<)" "Tests/test_burali_forti.txt"
+def main : IO Unit := do
+  let mut allOk := true
+  let formulaChecks : List (String × Formula × Bool) := [
+    ("Base Mem", test_base_mem, true),
+    ("Base Eq", test_base_eq, true),
+    ("Transitive Shift", test_transitive, true),
+    ("Strict Conjunctive Disjunction Rejects x in x", test_disj_unstrat, false),
+    ("Universal Set V in V (Default SC)", test_v_in_v, true),
+    ("Comprehension {V | V in V} Rejected", test_comp_v_in_v, false),
+    ("Negation Push", test_neg_conj, true),
+    ("Implication", test_impl, true),
+    ("Universal", test_univ, true),
+    ("DNF Total Failure", paradox_all_fail, false),
+    ("Russell Paradox", paradox_russell, false),
+    ("2-Cycle", paradox_2cycle, false),
+    ("3-Cycle", paradox_3cycle, false),
+    ("Equality Cycle", paradox_eq_cycle, false),
+    ("Dynamic Soundness Partitioning", test_dynamic_soundness, true)
+  ]
+  for (name, f, expect) in formulaChecks do
+    let ok ← assertTest name f expect
+    if !ok then allOk := false
+
+  let replChecks : List (String × String × List String × List String) := [
+    ("SC Stability", "Tests/test_sc_stability.txt", ["Stratification successful."], ["Parse error", "Unknown tactic", "not found", "Error:"]),
+    ("Cut/Focus/Defer", "Tests/test_cut_focus_defer.txt", ["Macro SUBSET defined", "Stratification successful.", "Proof aborted.", "Contradiction Path:"], ["Parse error", "Unknown tactic", "not found", "does not match"]),
+    ("Collision on Cut", "Tests/test_cut_collision.txt", ["Extensionality Collision!", "Proof aborted."], ["Parse error", "Unknown tactic"]),
+    ("Strategic Cut", "Tests/test_strategic_cut.txt", ["Proof accepted. Theorem 'Union_Addition' registered."], ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("Kuratowski Bounds", "Tests/test_kuratowski_bounds.txt", ["Stratification successful."], ["Parse error", "Unknown tactic", "Error:"]),
+    ("Quine Pair Injectivity", "Tests/test_q_injective.txt", ["Stratification successful.", "Proof aborted."], ["Parse error", "Unknown tactic", "Error:"]),
+    ("Strict Subset Asymmetry", "Tests/test_strict_subset_asym.txt", ["Proof accepted. Theorem 'Strict_Sub_Asym' registered."], ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("Distributivity (L/R)", "Tests/test_distributivity_lr.txt", ["Proof accepted. Theorem 'Distributivity_LR' registered."], ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("Subset Transitivity", "Tests/test_subset_transitivity.txt", ["Proof accepted. Theorem 'Subset_Trans' registered."], ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("Burali-Forti (<)", "Tests/test_burali_forti.txt", ["Proof accepted. Theorem 'Burali_Forti_Paradox_Lt' registered."], ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("All Sound Tactics", "Tests/test_tactic_mockups.txt",
+      ["Proof accepted. Theorem 'Test_Simp_Refl' registered.",
+       "Proof accepted. Theorem 'Test_Stratify_Comp' registered.",
+       "Proof accepted. Theorem 'Test_Universal_Bedrock' registered.",
+       "Proof accepted. Theorem 'Test_Quine_SC' registered.",
+       "SKI Combinator:",
+       "Proof accepted. Theorem 'Test_Loop' registered.",
+       "Proof accepted. Theorem 'Test_Have' registered."],
+      ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"])
+  ]
+  for (name, file, exp, forb) in replChecks do
+    let ok ← runReplTest name file exp forb
+    if !ok then allOk := false
+
+  if !allOk then
+    throw (IO.userError "TEST SUITE FAILED!")
+  else
+    IO.println "ALL FORMULA & REPL TESTS PASSED!"
+
+#eval! main

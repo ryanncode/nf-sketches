@@ -9,12 +9,12 @@ open Atomic
 # Component 3: Tactical Example Programs
 
 These synthetic theorem proving scenarios independently invoke and chain
-the 13 newly integrated Monist tactics to verify their native execution
-and AST transformations inside Lean 4.
+the sound Monist ITP tactics to verify their native execution and AST
+transformations inside Lean 4.
 -/
 
--- Example 1: Testing DAG Isomorphism via `refl` and `have`
--- Shows that if A = B and B = C, `refl` on A = C succeeds via Kosaraju SCC flattening.
+-- Example 1: Testing DAG Isomorphism via `refl`
+-- Shows that if A = B and B = C, `refl` on A = C succeeds via 0-weight Tarjan SCCs.
 def exampleRefl : Except String ProofState := do
   let start : ProofState := [{
     ctx := [("H1", atom (eq (Var.free "A") (Var.free "B"))),
@@ -24,25 +24,25 @@ def exampleRefl : Except String ProofState := do
   reflTactic start
 
 -- Example 2: Testing `stratify` and `step`
--- Creates a valid stratifiable formula and runs the geometric oracle.
+-- Verifies admissibility goal `{x | x = x}` closes cleanly while general propositions remain open.
 def exampleStratify : Except String ProofState := do
   let start : ProofState := [{
     ctx := [],
-    target := atom (mem (Var.free "x") (Var.free "y"))
+    target := comp 1 "x" (atom (eq (Var.bound 0) (Var.bound 0)))
   }]
   let s1 ← stepTactic start
   stratifyTactic s1
 
--- Example 3: Testing `deff`, `simp`, and `collapse_loop`
--- Tests macro binding, Double-Negation/DNF reduction, and triggering mid-proof SCC contraction.
+-- Example 3: Testing `simp` and sound `collapse_loop`
+-- Simplifies double negation in context and contracts positive context equalities.
 def exampleSimpLoop : Except String ProofState := do
   let start : ProofState := [{
-    ctx := [],
-    target := neg (neg (atom (mem (Var.free "x") (Var.free "y"))))
+    ctx := [("H", neg (neg (atom (eq (Var.free "x") (Var.free "y")))))],
+    target := atom (eq (Var.free "y") (Var.free "x"))
   }]
-  let s1 ← deffTactic "MyMacro" (atom (mem (Var.free "x") (Var.free "y"))) start
-  let s2 ← simpTactic s1
-  collapseLoopTactic s2
+  let s1 ← simpTactic start
+  let s2 ← collapseLoopTactic s1
+  reflTactic s2
 
 -- Example 4: Testing `schonfinkel` and `elevate`
 -- Elevates variables via the T-functor and dynamically compiles to SKI combinator topology.
@@ -51,7 +51,7 @@ def exampleSchonfinkel : Except String ProofState := do
     ctx := [],
     target := univ 0 "x" (atom (mem (Var.bound 0) (Var.free "y")))
   }]
-  let s1 ← elevateTactic start
+  let s1 ← elevateTactic none start
   schonfinkelTactic s1
 
 -- Example 5: Testing `rewrite`, `focus_hyp`, `defer`, `cut`
@@ -72,17 +72,20 @@ def runAllExamples : IO Unit := do
 
   IO.print "exampleRefl (SCC DAG Isomorphism): "
   match exampleRefl with
-  | Except.ok _ => IO.println "SUCCESS"
+  | Except.ok [] => IO.println "SUCCESS"
+  | Except.ok _ => IO.println "FAILED: goal did not close"
   | Except.error e => IO.println s!"FAILED: {e}"
 
   IO.print "exampleStratify (Oracle & Trace): "
   match exampleStratify with
-  | Except.ok _ => IO.println "SUCCESS"
+  | Except.ok [] => IO.println "SUCCESS"
+  | Except.ok _ => IO.println "FAILED: admissibility goal did not close"
   | Except.error e => IO.println s!"FAILED: {e}"
 
-  IO.print "exampleSimpLoop (Macro & Contraction): "
+  IO.print "exampleSimpLoop (Simp, Contraction & Refl): "
   match exampleSimpLoop with
-  | Except.ok _ => IO.println "SUCCESS"
+  | Except.ok [] => IO.println "SUCCESS"
+  | Except.ok _ => IO.println "FAILED: goal did not close"
   | Except.error e => IO.println s!"FAILED: {e}"
 
   IO.print "exampleSchonfinkel (T-Functor & SKI): "
