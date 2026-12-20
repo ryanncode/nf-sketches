@@ -100,6 +100,8 @@ structure ParseState where
   nextSynthId : Nat := 0
   depth : Nat := 0
   maxDepth : Nat := 500
+  nodeCount : Nat := 0
+  maxNodes : Nat := 20000
   macros : List (String × List String × Formula) := []
 
 abbrev ParseM := StateT ParseState (Except String)
@@ -138,6 +140,14 @@ private def enterDepth : ParseM Unit := do
 
 private def leaveDepth : ParseM Unit := do
   modify fun st => { st with depth := st.depth - 1 }
+
+private def allocNode (f : Formula) : ParseM Formula := do
+  let st ← get
+  let nc := st.nodeCount + 1
+  if nc > st.maxNodes then
+    throw s!"Budget exceeded: AST Node Limit Exceeded (> {st.maxNodes})"
+  set { st with nodeCount := nc }
+  return f
 
 private def freshScope : ParseM Nat := do
   let st ← get
@@ -178,35 +188,49 @@ private def expandMacroAux (params : List String) (args : List Var) (binderDepth
         | Atomic.qproj2 z p => Atomic.qproj2 (mapV z) (mapV p)
         | Atomic.app z u v => Atomic.app (mapV z) (mapV u) (mapV v)
         | Atomic.lam z x t => Atomic.lam (mapV z) (mapV x) (mapV t)
-      return Formula.atom a'
-  | Formula.neg p => return Formula.neg (← expandMacroAux params args binderDepth p)
-  | Formula.conj p q => return Formula.conj (← expandMacroAux params args binderDepth p) (← expandMacroAux params args binderDepth q)
-  | Formula.disj p q => return Formula.disj (← expandMacroAux params args binderDepth p) (← expandMacroAux params args binderDepth q)
-  | Formula.impl p q => return Formula.impl (← expandMacroAux params args binderDepth p) (← expandMacroAux params args binderDepth q)
+      allocNode (Formula.atom a')
+  | Formula.neg p => do
+      let p' ← expandMacroAux params args binderDepth p
+      allocNode (Formula.neg p')
+  | Formula.conj p q => do
+      let p' ← expandMacroAux params args binderDepth p
+      let q' ← expandMacroAux params args binderDepth q
+      allocNode (Formula.conj p' q')
+  | Formula.disj p q => do
+      let p' ← expandMacroAux params args binderDepth p
+      let q' ← expandMacroAux params args binderDepth q
+      allocNode (Formula.disj p' q')
+  | Formula.impl p q => do
+      let p' ← expandMacroAux params args binderDepth p
+      let q' ← expandMacroAux params args binderDepth q
+      allocNode (Formula.impl p' q')
   | Formula.univ _ x p => do
       let s ← freshScope
-      return Formula.univ s x (← expandMacroAux params args (binderDepth + 1) p)
+      let p' ← expandMacroAux params args (binderDepth + 1) p
+      allocNode (Formula.univ s x p')
   | Formula.exist _ x p => do
       let s ← freshScope
-      return Formula.exist s x (← expandMacroAux params args (binderDepth + 1) p)
+      let p' ← expandMacroAux params args (binderDepth + 1) p
+      allocNode (Formula.exist s x p')
   | Formula.comp _ x p => do
       let s ← freshScope
-      return Formula.comp s x (← expandMacroAux params args (binderDepth + 1) p)
+      let p' ← expandMacroAux params args (binderDepth + 1) p
+      allocNode (Formula.comp s x p')
 
 structure ParsedTerm where
   var : Var
   guard : Option Formula
 
-private def combineGuards : Option Formula → Option Formula → Option Formula
-  | none, none => none
-  | some a, none => some a
-  | none, some b => some b
-  | some a, some b => some (Formula.conj a b)
+private def combineGuards : Option Formula → Option Formula → ParseM (Option Formula)
+  | none, none => return none
+  | some a, none => return some a
+  | none, some b => return some b
+  | some a, some b => return some (← allocNode (Formula.conj a b))
 
-private def wrapGuard (g : Option Formula) (body : Formula) : Formula :=
+private def wrapGuard (g : Option Formula) (body : Formula) : ParseM Formula :=
   match g with
-  | none => body
-  | some fg => Formula.conj fg body
+  | none => return body
+  | some fg => allocNode (Formula.conj fg body)
 
 private def isRelTok : Option Token → Bool
   | some Token.eq | some Token.mem | some Token.lt | some Token.subset => true
@@ -220,7 +244,9 @@ partial def parseIff : ParseM Formula := do
     enterDepth
     let right ← parseIff
     leaveDepth
-    return Formula.conj (Formula.impl left right) (Formula.impl right left)
+    let lr ← allocNode (Formula.impl left right)
+    let rl ← allocNode (Formula.impl right left)
+    allocNode (Formula.conj lr rl)
   else
     return left
 
@@ -230,7 +256,7 @@ partial def parseImpl : ParseM Formula := do
     enterDepth
     let right ← parseImpl
     leaveDepth
-    return Formula.impl left right
+    allocNode (Formula.impl left right)
   else
     return left
 
@@ -238,14 +264,14 @@ partial def parseOr : ParseM Formula := do
   let mut left ← parseAnd
   while ← matchTok Token.disj do
     let right ← parseAnd
-    left := Formula.disj left right
+    left ← allocNode (Formula.disj left right)
   return left
 
 partial def parseAnd : ParseM Formula := do
   let mut left ← parseUnary
   while ← matchTok Token.conj do
     let right ← parseUnary
-    left := Formula.conj left right
+    left ← allocNode (Formula.conj left right)
   return left
 
 partial def parseUnary : ParseM Formula := do
@@ -253,7 +279,7 @@ partial def parseUnary : ParseM Formula := do
     enterDepth
     let inner ← parseUnary
     leaveDepth
-    return Formula.neg inner
+    allocNode (Formula.neg inner)
   else if ← matchTok Token.forall_tok then
     parseQuantifier false
   else if ← matchTok Token.exists_tok then
@@ -283,7 +309,7 @@ partial def parseQuantifier (isExist : Bool) : ParseM Formula := do
   let mut inner ← parseIff
   for (v, s) in (vars.zip scopes).reverse do
     modify fun st => { st with boundVars := st.boundVars.tail }
-    inner := if isExist then Formula.exist s v inner else Formula.univ s v inner
+    inner ← allocNode (if isExist then Formula.exist s v inner else Formula.univ s v inner)
   leaveDepth
   return inner
 
@@ -315,7 +341,8 @@ partial def parseBraceTerm : ParseM ParsedTerm := do
     expectTok Token.rbrace "to close set comprehension"
     leaveDepth
     let witness ← freshSynth "__comp"
-    return { var := witness, guard := some (Formula.comp scopeId var body) }
+    let compNode ← allocNode (Formula.comp scopeId var body)
+    return { var := witness, guard := some compNode }
   else
     let setVar ← freshSynth "__set"
     let mut guard : Option Formula := none
@@ -323,8 +350,9 @@ partial def parseBraceTerm : ParseM ParsedTerm := do
       let mut more := true
       while more do
         let elem ← parseTerm
-        guard := combineGuards guard elem.guard
-        guard := combineGuards guard (some (Formula.atom (Atomic.mem elem.var setVar)))
+        guard ← combineGuards guard elem.guard
+        let memNode ← allocNode (Formula.atom (Atomic.mem elem.var setVar))
+        guard ← combineGuards guard (some memNode)
         more ← matchTok Token.comma
       expectTok Token.rbrace "to close set literal"
     leaveDepth
@@ -334,20 +362,21 @@ partial def parseRelationWithLhs (lhs : ParsedTerm) : ParseM Formula := do
   let rel ← curTok
   advanceTok
   let rhs ← parseTerm
-  let g := combineGuards lhs.guard rhs.guard
+  let g ← combineGuards lhs.guard rhs.guard
   let body ← match rel with
-    | some Token.eq => pure (Formula.atom (Atomic.eq lhs.var rhs.var))
-    | some Token.mem => pure (Formula.atom (Atomic.mem lhs.var rhs.var))
-    | some Token.lt => pure (Formula.atom (Atomic.lt lhs.var rhs.var))
+    | some Token.eq => allocNode (Formula.atom (Atomic.eq lhs.var rhs.var))
+    | some Token.mem => allocNode (Formula.atom (Atomic.mem lhs.var rhs.var))
+    | some Token.lt => allocNode (Formula.atom (Atomic.lt lhs.var rhs.var))
     | some Token.subset | some (Token.var "subset") => do
         let scopeId ← freshScope
         let v1 := shiftBoundVar lhs.var 1
         let v2 := shiftBoundVar rhs.var 1
-        pure (Formula.univ scopeId "__sub"
-          (Formula.impl (Formula.atom (Atomic.mem (Var.bound 0) v1))
-                        (Formula.atom (Atomic.mem (Var.bound 0) v2))))
+        let lhsMem ← allocNode (Formula.atom (Atomic.mem (Var.bound 0) v1))
+        let rhsMem ← allocNode (Formula.atom (Atomic.mem (Var.bound 0) v2))
+        let imp ← allocNode (Formula.impl lhsMem rhsMem)
+        allocNode (Formula.univ scopeId "__sub" imp)
     | _ => throw "Syntax error: Expected relation operator"
-  return wrapGuard g body
+  wrapGuard g body
 
 partial def parsePrimary : ParseM Formula := do
   if ← matchTok Token.lparen then
@@ -364,7 +393,7 @@ partial def parsePrimary : ParseM Formula := do
     else
       match term.guard with
       | some g => return g
-      | none => return Formula.atom (Atomic.eq term.var term.var)
+      | none => return ← allocNode (Formula.atom (Atomic.eq term.var term.var))
 
   let name ← match ← curTok with
     | some (Token.var n) =>
@@ -385,22 +414,25 @@ partial def parsePrimary : ParseM Formula := do
     let mut argGuard : Option Formula := none
     let mut argVars : List Var := []
     for a in args do
-      argGuard := combineGuards argGuard a.guard
+      argGuard ← combineGuards argGuard a.guard
       argVars := argVars ++ [a.var]
 
     if name == "QPair" && argVars.length == 3 then
-      return wrapGuard argGuard (Formula.atom (Atomic.qpair argVars[0]! argVars[1]! argVars[2]!))
+      let atom ← allocNode (Formula.atom (Atomic.qpair argVars[0]! argVars[1]! argVars[2]!))
+      return ← wrapGuard argGuard atom
     if name == "QProj1" && argVars.length == 2 then
-      return wrapGuard argGuard (Formula.atom (Atomic.qproj1 argVars[0]! argVars[1]!))
+      let atom ← allocNode (Formula.atom (Atomic.qproj1 argVars[0]! argVars[1]!))
+      return ← wrapGuard argGuard atom
     if name == "QProj2" && argVars.length == 2 then
-      return wrapGuard argGuard (Formula.atom (Atomic.qproj2 argVars[0]! argVars[1]!))
+      let atom ← allocNode (Formula.atom (Atomic.qproj2 argVars[0]! argVars[1]!))
+      return ← wrapGuard argGuard atom
 
     let st ← get
     match st.macros.find? (fun (k, _, _) => k == name) with
     | some (_, params, body) =>
         if params.length == argVars.length then
           let expanded ← expandMacroAux params argVars 0 body
-          return wrapGuard argGuard expanded
+          return ← wrapGuard argGuard expanded
         else
           throw s!"Syntax error: Macro '{name}' expects {params.length} argument(s), got {argVars.length}"
     | none => throw s!"Syntax error: Unknown macro or predicate '{name}'"
@@ -409,15 +441,16 @@ partial def parsePrimary : ParseM Formula := do
   if isRelTok (← curTok) then
     parseRelationWithLhs lhs
   else
-    return Formula.atom (Atomic.eq lhs.var lhs.var)
+    allocNode (Formula.atom (Atomic.eq lhs.var lhs.var))
 end
 
-def parseFormulaChecked (s : String) (macros : List (String × List String × Formula) := []) :
+def parseFormulaChecked (s : String) (macros : List (String × List String × Formula) := [])
+    (maxNodes : Nat := 20000) :
     Except String Formula := do
   let toks ← tokenizeChecked s
   if toks.isEmpty then
     throw "Syntax error: Empty formula"
-  let initState : ParseState := { tokens := toks.toArray, macros := macros }
+  let initState : ParseState := { tokens := toks.toArray, macros := macros, maxNodes := maxNodes }
   let (f, finalState) ← parseIff.run initState
   if finalState.cursor < finalState.tokens.size then
     throw s!"Syntax error: Unexpected trailing token {reprStr finalState.tokens[finalState.cursor]!}"

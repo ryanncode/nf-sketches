@@ -1,0 +1,9 @@
+theorem Shadow_Parity (x = y) -> (y = z) -> (y = z)
+intro H
+intro H
+exact H
+qed
+theorem Bound_Schonfinkel forall x . x = x
+schonfinkel
+abort
+quit

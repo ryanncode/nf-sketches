@@ -344,29 +344,41 @@ def schonfinkelBracket (x : String) (M : UntypedComb.Comb) : UntypedComb.Comb :=
     UntypedComb.Comb.app (UntypedComb.Comb.app UntypedComb.Comb.S (schonfinkelBracket x M1)) (schonfinkelBracket x M2)
   | _ => UntypedComb.Comb.app UntypedComb.Comb.K M
 
-private def combVar : Var → UntypedComb.Comb
+private def combVar (env : List String) : Var → UntypedComb.Comb
   | Var.free s => UntypedComb.Comb.var s
-  | Var.bound n => UntypedComb.Comb.var s!"b{n}"
+  | Var.bound n =>
+      match env[n]? with
+      | some key => UntypedComb.Comb.var key
+      | none => UntypedComb.Comb.var s!"b{n}"
 
-def schonfinkelAtomic : Atomic → UntypedComb.Comb
-  | Atomic.eq x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "EQ") (combVar x)) (combVar y)
-  | Atomic.mem x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "MEM") (combVar x)) (combVar y)
-  | Atomic.lt x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LT") (combVar x)) (combVar y)
-  | Atomic.qpair p x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPAIR") (combVar p)) (combVar x)) (combVar y)
-  | Atomic.qproj1 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ1") (combVar z)) (combVar p)
-  | Atomic.qproj2 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ2") (combVar z)) (combVar p)
-  | Atomic.app z u v => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "APP") (combVar z)) (combVar u)) (combVar v)
-  | Atomic.lam z x t => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LAM") (combVar z)) (combVar x)) (combVar t)
+def schonfinkelAtomic (env : List String := []) : Atomic → UntypedComb.Comb
+  | Atomic.eq x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "EQ") (combVar env x)) (combVar env y)
+  | Atomic.mem x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "MEM") (combVar env x)) (combVar env y)
+  | Atomic.lt x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LT") (combVar env x)) (combVar env y)
+  | Atomic.qpair p x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPAIR") (combVar env p)) (combVar env x)) (combVar env y)
+  | Atomic.qproj1 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ1") (combVar env z)) (combVar env p)
+  | Atomic.qproj2 z p => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "QPROJ2") (combVar env z)) (combVar env p)
+  | Atomic.app z u v => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "APP") (combVar env z)) (combVar env u)) (combVar env v)
+  | Atomic.lam z x t => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "LAM") (combVar env z)) (combVar env x)) (combVar env t)
 
-def schonfinkelFormula : Formula → UntypedComb.Comb
-  | Formula.atom a => schonfinkelAtomic a
-  | Formula.neg p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "NOT") (schonfinkelFormula p)
-  | Formula.conj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "AND") (schonfinkelFormula p)) (schonfinkelFormula q)
-  | Formula.disj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "OR") (schonfinkelFormula p)) (schonfinkelFormula q)
-  | Formula.impl p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "IMPL") (schonfinkelFormula p)) (schonfinkelFormula q)
-  | Formula.univ _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "FORALL") (schonfinkelBracket s (schonfinkelFormula p))
-  | Formula.exist _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "EXISTS") (schonfinkelBracket s (schonfinkelFormula p))
-  | Formula.comp _ s p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "COMP") (schonfinkelBracket s (schonfinkelFormula p))
+private def schonfinkelFormulaAux (env : List String) : Formula → UntypedComb.Comb
+  | Formula.atom a => schonfinkelAtomic env a
+  | Formula.neg p => UntypedComb.Comb.app (UntypedComb.Comb.terminal "NOT") (schonfinkelFormulaAux env p)
+  | Formula.conj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "AND") (schonfinkelFormulaAux env p)) (schonfinkelFormulaAux env q)
+  | Formula.disj p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "OR") (schonfinkelFormulaAux env p)) (schonfinkelFormulaAux env q)
+  | Formula.impl p q => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "IMPL") (schonfinkelFormulaAux env p)) (schonfinkelFormulaAux env q)
+  | Formula.univ _ s p =>
+      let key := s!"__b_{env.length}_{s}"
+      UntypedComb.Comb.app (UntypedComb.Comb.terminal "FORALL") (schonfinkelBracket key (schonfinkelFormulaAux (key :: env) p))
+  | Formula.exist _ s p =>
+      let key := s!"__b_{env.length}_{s}"
+      UntypedComb.Comb.app (UntypedComb.Comb.terminal "EXISTS") (schonfinkelBracket key (schonfinkelFormulaAux (key :: env) p))
+  | Formula.comp _ s p =>
+      let key := s!"__b_{env.length}_{s}"
+      UntypedComb.Comb.app (UntypedComb.Comb.terminal "COMP") (schonfinkelBracket key (schonfinkelFormulaAux (key :: env) p))
+
+def schonfinkelFormula (f : Formula) : UntypedComb.Comb :=
+  schonfinkelFormulaAux [] f
 
 def schonfinkelTacticWithConfig (cfg : EvalConfig) : ProofState → Except String (ProofState × UntypedComb.Comb)
   | [] => Except.error "No active goals."

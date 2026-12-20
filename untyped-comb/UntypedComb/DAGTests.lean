@@ -1,5 +1,6 @@
 import UntypedComb.Core
 import UntypedComb.DAG
+import UntypedComb.MCM
 import UntypedComb.Reduction
 
 namespace UntypedComb
@@ -49,5 +50,24 @@ def testCyclicSCCProjection : Bool :=
   | _ => false
 
 #eval testCyclicSCCProjection
+
+-- Test: Exact rational Karp MCM handles weights exceeding old 1e6 Float sentinel
+def testExactMcmLargeWeights : Bool :=
+  let (d, _) := buildCyclicGraph (Comb.var "big") 2000000
+  calculateMinimumCycleMeanExact d == some { num := 2000000, den := 1 } &&
+  computeKIterationLimit d == d.nodes.size * 2 &&
+  verifyMcmLowerBound d { num := 1000000, den := 1 }
+
+#eval testExactMcmLargeWeights
+
+-- Test: Negative cycle halts with K-iteration limit 0 (1-to-1 parity with Rust ExecutionLimits)
+def testExactMcmNegativeCycleHaltsZero : Bool :=
+  let (d, _) := buildCyclicGraph (Comb.var "paradox") (-1)
+  calculateMinimumCycleMeanExact d == some { num := -1, den := 1 } &&
+  (detectStratificationCollision d).isSome &&
+  computeKIterationLimit d == 0 &&
+  !verifyMcmLowerBound d { num := 0, den := 1 }
+
+#eval testExactMcmNegativeCycleHaltsZero
 
 end UntypedComb

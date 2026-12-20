@@ -6,6 +6,10 @@ defaultTargets = ["NfValidate", "nf-validate"]
 name = "NfValidate"
 globs = ["NfValidate.**"]
 
+[[lean_lib]]
+name = "Experimental"
+globs = ["Experimental.**"]
+
 [[require]]
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4.git"

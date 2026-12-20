@@ -198,11 +198,47 @@ def main : IO Unit := do
        "SKI Combinator:",
        "Proof accepted. Theorem 'Test_Loop' registered.",
        "Proof accepted. Theorem 'Test_Have' registered."],
+      ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"]),
+    ("Shadowing & Schonfinkel Parity", "Tests/test_shadowing_parity.txt",
+      ["Proof accepted. Theorem 'Shadow_Parity' registered.", "SKI Combinator:", "Proof aborted."],
       ["Parse error", "Unknown tactic", "not found", "does not match", "Proof is not complete", "Error:"])
   ]
   for (name, file, exp, forb) in replChecks do
     let ok ← runReplTest name file exp forb
     if !ok then allOk := false
+
+  -- Adversarial NegativeControl: schonfinkel bound-variable abstraction & capture avoidance
+  let fBoundEq := Formula.univ 1 "x" (Formula.atom (Atomic.eq (Var.bound 0) (Var.bound 0)))
+  let combBoundEq := reprStr (ITP.schonfinkelFormula fBoundEq)
+  if containsSubstr combBoundEq "__b_" || containsSubstr combBoundEq "\"b0\"" || !containsSubstr combBoundEq "Comb.I" then
+    IO.println s!"[FAIL] schonfinkel failed to abstract bound variable in ∀x. x = x: {combBoundEq}"
+    allOk := false
+  else
+    IO.println "[PASS] NegativeControl: schonfinkel abstracts bound variables in ∀x. x = x"
+
+  let fCapture := Formula.univ 1 "x"
+    (Formula.conj
+      (Formula.atom (Atomic.eq (Var.bound 0) (Var.free "y")))
+      (Formula.atom (Atomic.mem (Var.free "y") (Var.free "x"))))
+  let combCapture := reprStr (ITP.schonfinkelFormula fCapture)
+  if containsSubstr combCapture "__b_" || !containsSubstr combCapture "Comb.var \"x\"" then
+    IO.println s!"[FAIL] schonfinkel captured outer free x or leaked binder key: {combCapture}"
+    allOk := false
+  else
+    IO.println "[PASS] NegativeControl: schonfinkel preserves outer free x without capture"
+
+  -- Adversarial NegativeControl: parser AST node budget parity (low-depth wide conjunction)
+  let wideFormula := String.intercalate " /\\ " (List.replicate 15 "x = y")
+  match ParseStrat.Parser.parseFormulaChecked wideFormula [] 20 with
+  | Except.error msg =>
+      if containsSubstr msg "AST Node Limit Exceeded" then
+        IO.println "[PASS] NegativeControl: Parser enforces AST node budget on wide formulas"
+      else
+        IO.println s!"[FAIL] Parser rejected wide formula with unexpected error: {msg}"
+        allOk := false
+  | Except.ok _ =>
+      IO.println "[FAIL] Parser failed to enforce maxNodes budget on wide formula"
+      allOk := false
 
   if !allOk then
     throw (IO.userError "TEST SUITE FAILED!")

@@ -1,5 +1,5 @@
 import NfValidate
-import NfValidate.BowlerTranslation
+import Experimental.BowlerTranslation
 
 open Bowler
 

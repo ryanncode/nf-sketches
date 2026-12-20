@@ -1,9 +1,20 @@
 import NfValidate
 
 /-!
-# Bowler's Acyclic Translation Algorithm
+# [EXPERIMENTAL / QUARANTINED] Bowler's Acyclic Translation Algorithm
 
-This module implements the core translation mechanism for evaluating the theorem
+> **QUARANTINE NOTICE:** Moved out of the verified `NfValidate` kernel namespace.
+> This prototype currently contains **zero formal proofs** and has known structural
+> bugs tracked in `prd-nf-sketches.md` §6.1:
+> 1. `injectProjection` binds `Formula.univ (scope + 1) s!"fused_{seed}"` but
+>    references `Var.free s!"fused_{seed}"` instead of `Var.bound 0`.
+> 2. `acyclicEq` only constrains `isProj1` (missing `isProj2`).
+> 3. `flattenGraphAux` can drop variables / project non-pair variables.
+>
+> Do not treat outputs of this module as formally verified until semantic
+> preservation and acyclicity theorems are proved.
+
+This module sketches the core translation mechanism for evaluating the theorem
 that "stratified = acyclic" under weak stratification. By mapping arbitrary
 stratified comprehension formulas into finite axiomatizations, it establishes
 the structural prerequisites necessary to replace $O(V \cdot E)$ cycle detection
