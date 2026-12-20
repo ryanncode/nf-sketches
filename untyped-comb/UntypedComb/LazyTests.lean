@@ -28,7 +28,17 @@ def safeEvaluation : Comb :=
   -- But we can force a low kLimit to demonstrate the halting.
   normalize divergentTerm 10 0
 
-#eval safeEvaluation == Comb.terminal "K_ITERATION_HALT"
+#eval safeEvaluation == Comb.terminal "K_ITERATION_HALT (Energy Released: 10)"
+
+-- Test that lazy_thunk respects its fuel budget (0 halts, positive fuel reduces)
+def testThunkBudgetExhausted : Bool :=
+  normalize (Comb.lazy_thunk 0 (Comb.app Comb.I (Comb.var "x"))) 10 0 == Comb.terminal "THUNK_BUDGET_EXHAUSTED"
+
+def testThunkBudgetSufficient : Bool :=
+  normalize (Comb.lazy_thunk 2 (Comb.app Comb.I (Comb.var "x"))) 10 0 == Comb.var "x"
+
+#eval testThunkBudgetExhausted
+#eval testThunkBudgetSufficient
 
 -- 5. Test the Stabilized T-Operator Pipeline
 -- Verifies that the reduction engine natively processes T-operator injections

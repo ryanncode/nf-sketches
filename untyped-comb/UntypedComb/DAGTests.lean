@@ -31,4 +31,23 @@ def testAcyclicCompile : Bool :=
 
 #eval testAcyclicCompile
 
+-- Test: Hash-consing shares duplicate leaves in a true DAG
+def testHashConsingDAG : Bool :=
+  let shared := Comb.app (Comb.var "x") (Comb.var "x")
+  let d := toGraph shared
+  d.nodes.size == 2 && d.edges.size == 2
+
+#eval testHashConsingDAG
+
+-- Test: Cyclic fixpoint graph triggers real SCC collapse via U-projection
+def testCyclicSCCProjection : Bool :=
+  let (d, rootId) := buildCyclicGraph (Comb.var "omega") 0
+  let sccs := findSCCs d
+  let collapsed := collapseSCCs d sccs rootId
+  match collapsed with
+  | Comb.app Comb.U (Comb.var "omega") => true
+  | _ => false
+
+#eval testCyclicSCCProjection
+
 end UntypedComb

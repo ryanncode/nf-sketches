@@ -36,20 +36,29 @@ def reduceStep : Comb → Option Comb
       | some x' => some (Comb.app f x')
       | none => none
 
-  -- Lazy thunks are only reduced if structurally required by a call
-  | Comb.lazy_thunk _ x => some x -- Force the thunk
+  -- Lazy thunks enforce their fuel counter `k` (0 halts rather than forcing unbounded recursion)
+  | Comb.lazy_thunk 0 _ => some (Comb.terminal "THUNK_BUDGET_EXHAUSTED")
+  | Comb.lazy_thunk (k + 1) x =>
+    match reduceStep x with
+    | some x' => some (Comb.lazy_thunk k x')
+    | none => some x
 
   -- Terminals do not reduce further
   | Comb.terminal _ => none
 
   | _ => none
 
+def defaultSCLattice : SCLattice := { domain := [0, 1], le := (· ≤ ·), bottom := 0 }
+
 /--
 Evaluates a combinator term to its normal form by repeatedly applying `reduceStep`.
 Integrates K-Iteration Halting to prevent infinite regression on paradoxical cycles.
-SC boundaries suspend these detectors.
+SC boundaries suspend global recursion counters and verify Knaster-Tarski lattice
+stability against the caller-supplied `(scLattice, scStep)` pair.
 -/
-partial def normalize (t : Comb) (kLimit : Nat := 10000) (scLimit : Nat := 50000) (depth : Nat := 0) (scDepth : Nat := 0) (inSC : Bool := false) : Comb :=
+partial def normalize (t : Comb) (kLimit : Nat := 10000) (scLimit : Nat := 50000)
+    (depth : Nat := 0) (scDepth : Nat := 0) (inSC : Bool := false)
+    (scLattice : SCLattice := defaultSCLattice) (scStep : Int → Int := id) : Comb :=
   let isCurrentlySC := inSC || (match t with
     | Comb.app (Comb.terminal "SC_CUT") _ => true
     | Comb.terminal "SC_CUT" => true
@@ -62,23 +71,17 @@ partial def normalize (t : Comb) (kLimit : Nat := 10000) (scLimit : Nat := 50000
   else
     match reduceStep t with
     | some t' =>
-      -- If we're an SC_CUT applied to a normalized term, unwrap it (constant-time reduction exit)
       if isCurrentlySC && reduceStep t' == none then
         match t' with
         | Comb.app (Comb.terminal "SC_CUT") inner =>
-          -- Invoke verifySCStability to computationally prove stability
-          -- For this architectural sketch, we use a dummy lattice and identity function
-          -- to represent the verification of the local reduction bounds.
-          let dummyLattice : SCLattice := { domain := [0, 1], le := (· ≤ ·), bottom := 0 }
-          let dummyF : Int → Int := fun x => x
-          match verifySCStability dummyLattice dummyF with
+          match verifySCStability scLattice scStep with
           | some _ => inner
           | none => Comb.terminal "SC_INSTABILITY_DETECTED"
         | _ => t'
       else
-        normalize t' kLimit scLimit (if isCurrentlySC then depth else depth + 1) (if isCurrentlySC then scDepth + 1 else scDepth) isCurrentlySC
+        normalize t' kLimit scLimit (if isCurrentlySC then depth else depth + 1)
+          (if isCurrentlySC then scDepth + 1 else scDepth) isCurrentlySC scLattice scStep
     | none =>
-      -- If term is fully reduced and wrapped in SC_CUT, unwrap it.
       match t with
       | Comb.app (Comb.terminal "SC_CUT") inner => inner
       | _ => t

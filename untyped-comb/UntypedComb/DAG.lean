@@ -38,8 +38,11 @@ def nextId (d : DAG) : NodeId :=
   ⟨d.nodes.size⟩
 
 def addNode (d : DAG) (c : Comb) : DAG × NodeId :=
-  let id := nextId d
-  ({ d with nodes := d.nodes.push (id, c) }, id)
+  match d.nodes.find? (fun (_, existing) => existing == c) with
+  | some (existingId, _) => (d, existingId)
+  | none =>
+      let id := nextId d
+      ({ d with nodes := d.nodes.push (id, c) }, id)
 
 def addEdge (d : DAG) (src dst : NodeId) (weight : Int) : DAG :=
   { d with edges := d.edges.push ⟨src, dst, weight⟩ }
@@ -72,6 +75,14 @@ end
 
 def toGraph (c : Comb) : DAG :=
   (astToGraphAux c ⟨#[], #[]⟩).1
+
+/--
+Builds a cyclic fixpoint graph (`root` with explicit back-edge `root -> root` of given weight),
+so Tarjan's SCC isolation and Karp's MCM operate on genuine cyclic graph structures.
+-/
+def buildCyclicGraph (c : Comb) (backWeight : Int := 0) : DAG × NodeId :=
+  let (d, rootId) := astToGraphAux c ⟨#[], #[]⟩
+  (addEdge d rootId rootId backWeight, rootId)
 
 -- 3. SCC Isolation (Tarjan's)
 
@@ -146,8 +157,10 @@ def findSCCs (d : DAG) : List (List NodeId) :=
 -- 4. Existential Projection Collapse
 
 def isCyclicSCC (scc : List NodeId) (d : DAG) : Bool :=
-  scc.length > 1 ||
-  d.edges.toList.any (fun e => e.src.id == scc.head!.id && e.dst.id == scc.head!.id)
+  match scc with
+  | [] => false
+  | [u] => d.edges.toList.any (fun e => e.src.id == u.id && e.dst.id == u.id)
+  | _ :: _ :: _ => true
 
 /-- Rebuilds the Comb AST from the DAG nodes, applying U-combinator projections where SCCs represent cycles. -/
 partial def rebuildGraph (d : DAG) (sccs : List (List NodeId)) (currentNode : NodeId) : Comb :=

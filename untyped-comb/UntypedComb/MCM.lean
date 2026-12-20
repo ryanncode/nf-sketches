@@ -45,7 +45,7 @@ def calculateMinimumCycleMean (d : DAG) : Option Float :=
   let fn_row := fk_matrix.getD n []
   
   let maxVals := (List.range n).map (fun v =>
-    if fn_row.getD v inf == inf then negInf
+    if fn_row.getD v inf == inf then inf
     else
       let vals := (List.range n).map (fun k =>
         let fk_row := fk_matrix.getD k []
@@ -80,5 +80,13 @@ def computeKIterationLimit (d : DAG) : Nat :=
     else
       10000 -- Safe arbitrary high bound for non-paradoxical cycles
   | none => 10000
+
+/--
+Evaluates a combinator term using Karp's MCM-derived K-Iteration bound directly
+from its compiled DAG topology.
+-/
+def normalizeWithMCM (t : Comb) (scLimit : Nat := 50000) : Comb :=
+  let kLimit := computeKIterationLimit (toGraph t)
+  normalize t kLimit scLimit
 
 end UntypedComb
