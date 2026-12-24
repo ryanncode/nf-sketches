@@ -205,8 +205,6 @@ def cutTacticWithConfig (cfg : EvalConfig) (f : Formula) : Tactic
     | StratCert.invalid cyc =>
         let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
         Except.error s!"Extensionality Collision! {formatDetailedCycle verts cyc}"
-    | StratCert.uncertified msg =>
-        Except.error s!"cut failed: {msg}"
     | StratCert.valid _ =>
         let g1 := { g with target := f }
         let g2 := { g with ctx := ("Cut", f) :: g.ctx }
@@ -316,8 +314,6 @@ def stratifyTacticWithConfig (cfg : EvalConfig) : Tactic
     | StratCert.invalid cyc =>
         let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
         Except.error s!"stratify: Extensionality Collision! {formatDetailedCycle verts cyc}"
-    | StratCert.uncertified msg =>
-        Except.error s!"stratify: {msg}"
 
 def stratifyTactic : Tactic :=
   stratifyTacticWithConfig EvalConfig.default
@@ -385,7 +381,6 @@ def schonfinkelTacticWithConfig (cfg : EvalConfig) : ProofState → Except Strin
   | g :: gs =>
     match checkStratCertified cfg g.target with
     | StratCert.invalid _ => Except.error "schonfinkel: target contains an unstratifiable Extensionality Collision."
-    | StratCert.uncertified msg => Except.error s!"schonfinkel: {msg}"
     | StratCert.valid _ => Except.ok (g :: gs, schonfinkelFormula g.target)
 
 def schonfinkelTactic : Tactic := fun ps =>
@@ -415,7 +410,6 @@ def stepTacticWithConfig (cfg : EvalConfig) : Tactic
     | StratCert.invalid cyc =>
         let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
         Except.error s!"step: negative-weight cycle detected: {formatDetailedCycle verts cyc}"
-    | StratCert.uncertified msg => Except.error s!"step: {msg}"
 
 def stepTactic : Tactic :=
   stepTacticWithConfig EvalConfig.default

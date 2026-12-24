@@ -1,5 +1,6 @@
 import NfValidate
 import NfValidate.GraphSemantics
+import NfValidate.TotalCertification
 
 /-!
 # Certified Stratification Soundness & Completeness
@@ -380,11 +381,15 @@ theorem certified_stratification_sound (cfg : EvalConfig) (f : Formula) (w : Str
           subst hw
           exact stratifiedWithSC_of_satisfies cfg false 0 f (lookupWitness w')
             (verifyWitness_sound w' _ h_ver)
-      · contradiction
+      · exact stratifiedWithSC_of_satisfies cfg false 0 f (lookupWitness w)
+          (verifyWitness_sound w _ (NfValidate.TotalCertification.solveBellmanFordFallback_valid _ w h))
   | failure c cyc =>
       rw [h_eval] at h
       dsimp at h
-      split at h <;> contradiction
+      split at h
+      · contradiction
+      · exact stratifiedWithSC_of_satisfies cfg false 0 f (lookupWitness w)
+          (verifyWitness_sound w _ (NfValidate.TotalCertification.solveBellmanFordFallback_valid _ w h))
 
 /--
 **MASTER STRICT SOUNDNESS THEOREM (Pure Quine NF):**
@@ -409,7 +414,13 @@ theorem certified_stratification_complete (cfg : EvalConfig) (f : Formula) (cyc 
   | success w' =>
       rw [h_eval] at h
       dsimp at h
-      split at h <;> contradiction
+      split at h
+      · contradiction
+      · have h_ver := NfValidate.TotalCertification.solveBellmanFordFallback_invalid _ cyc h
+        rcases verifyNegativeCycle_sound cyc _ h_ver with ⟨nc⟩
+        rintro ⟨ctx, h_strat⟩
+        exact no_valid_context_for_negative_cycle nc ctx
+          (satisfies_of_stratifiedWithSC cfg false 0 f ctx h_strat)
   | failure c cyc' =>
       rw [h_eval] at h
       dsimp at h
@@ -421,7 +432,11 @@ theorem certified_stratification_complete (cfg : EvalConfig) (f : Formula) (cyc 
           rintro ⟨ctx, h_strat⟩
           exact no_valid_context_for_negative_cycle nc ctx
             (satisfies_of_stratifiedWithSC cfg false 0 f ctx h_strat)
-      · contradiction
+      · have h_ver := NfValidate.TotalCertification.solveBellmanFordFallback_invalid _ cyc h
+        rcases verifyNegativeCycle_sound cyc _ h_ver with ⟨nc⟩
+        rintro ⟨ctx, h_strat⟩
+        exact no_valid_context_for_negative_cycle nc ctx
+          (satisfies_of_stratifiedWithSC cfg false 0 f ctx h_strat)
 
 /-- **MASTER STRICT COMPLETENESS THEOREM (Pure Quine NF).** -/
 theorem certified_strict_complete (f : Formula) (cyc : List Edge)
@@ -430,6 +445,27 @@ theorem certified_strict_complete (f : Formula) (cyc : List Edge)
   rintro ⟨ctx, h_strat⟩
   have h_sc := (isStratifiedWithSC_strict_iff false 0 f ctx).mpr h_strat
   exact certified_stratification_complete EvalConfig.strict f cyc h ⟨ctx, h_sc⟩
+
+/--
+**MASTER TOTAL CERTIFICATION THEOREM:**
+Every formula under every `EvalConfig` yields either a machine-checked valid witness
+or a machine-checked negative-cycle refutation (no `uncertified` escape hatch).
+-/
+theorem certified_stratification_total (cfg : EvalConfig) (f : Formula) :
+    (∃ w, checkStratCertified cfg f = StratCert.valid w ∧ IsStratifiedWithSC cfg false 0 f (lookupWitness w)) ∨
+    (∃ cyc, checkStratCertified cfg f = StratCert.invalid cyc ∧ ¬ ∃ ctx, IsStratifiedWithSC cfg false 0 f ctx) := by
+  cases h : checkStratCertified cfg f with
+  | valid w =>
+      exact Or.inl ⟨w, rfl, certified_stratification_sound cfg f w h⟩
+  | invalid cyc =>
+      exact Or.inr ⟨cyc, rfl, certified_stratification_complete cfg f cyc h⟩
+
+/-- Constructive decidability of weak stratification (zero `Classical.choice` for fallback). -/
+theorem stratification_decidable_with_sc (cfg : EvalConfig) (f : Formula) :
+    (∃ ctx, IsStratifiedWithSC cfg false 0 f ctx) ∨ (¬ ∃ ctx, IsStratifiedWithSC cfg false 0 f ctx) := by
+  rcases certified_stratification_total cfg f with ⟨w, _, hw⟩ | ⟨_, _, hno⟩
+  · exact Or.inl ⟨lookupWitness w, hw⟩
+  · exact Or.inr hno
 
 /-- Backwards-compatible alias for `evaluateStratification` soundness. -/
 theorem stratification_sound (f : Formula) (w : StratificationWitness)
@@ -443,7 +479,6 @@ theorem stratification_sound (f : Formula) (w : StratificationWitness)
       subst hw
       exact certified_strict_sound f w' h_cert
   | invalid _ => rw [h_cert] at h_eval; contradiction
-  | uncertified _ => rw [h_cert] at h_eval; contradiction
 
 /-- Backwards-compatible soundness bridge for `checkStrat` (used by `seq-embed`). -/
 theorem checkStrat_sound (f : Formula) (w : StratificationWitness)
@@ -457,4 +492,3 @@ theorem checkStrat_sound (f : Formula) (w : StratificationWitness)
       subst hw
       exact certified_strict_sound f w' h_cert
   | invalid _ => rw [h_cert] at h; contradiction
-  | uncertified _ => rw [h_cert] at h; contradiction

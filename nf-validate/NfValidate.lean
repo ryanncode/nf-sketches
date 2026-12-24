@@ -284,14 +284,13 @@ inductive StratificationResult where
   deriving Repr, DecidableEq
 
 /--
-Certified stratification output guaranteed by total kernel-verified checkers:
+Total certified stratification output guaranteed by kernel-verified checkers:
 - `valid w`: `verifyWitness w edges = true`
 - `invalid cyc`: `verifyNegativeCycle cyc edges = true`
 -/
 inductive StratCert where
   | valid (witness : StratificationWitness)
   | invalid (cycle : List Edge)
-  | uncertified (msg : String)
   deriving Repr, DecidableEq
 
 def lookupScope (w : StratificationWitness) (scope : Nat) : List (Var × Int) :=
@@ -794,9 +793,155 @@ def evaluateClausePartitioned (vars : List ScopedVar) (constraints : List Constr
   let scopes := nub (vars.map (fun v => v.2))
   evalScopes vars constraints scopes []
 
+--------------------------------------------------------------------------------
+-- 7.1 TOTAL CONSTRUCTIVE BELLMAN-FORD FALLBACK (CLOSES `StratCert` COMPLETELY)
+--------------------------------------------------------------------------------
+
+/-- Materializes a total potential function `dist` on `verts` into a `StratificationWitness`. -/
+def materializeWitness (verts : List ScopedVar) (dist : ScopedVar → Int) : StratificationWitness :=
+  let scopes := nub (verts.map Prod.snd)
+  scopes.map fun s =>
+    let sVars := (verts.filter (fun v => v.2 == s)).map Prod.fst
+    (s, sVars.map fun x => (x, dist (x, s)))
+
+def bfInit : ScopedVar → Int × List Edge := fun _ => (0, [])
+
+def bfRelaxStep (prev : ScopedVar → Int × List Edge) (cur : ScopedVar → Int × List Edge) (e : Edge) :
+    ScopedVar → Int × List Edge :=
+  let (du, pu) := prev e.src
+  let (dv, _) := cur e.dst
+  if du + e.weight < dv then
+    fun v => if v == e.dst then (du + e.weight, pu ++ [e]) else cur v
+  else
+    cur
+
+def bfRelaxPass (edges : List Edge) (prev : ScopedVar → Int × List Edge) : ScopedVar → Int × List Edge :=
+  edges.foldl (bfRelaxStep prev) prev
+
+def bfRelaxN (edges : List Edge) : Nat → (ScopedVar → Int × List Edge)
+  | 0 => bfInit
+  | k + 1 => bfRelaxPass edges (bfRelaxN edges k)
+
+/-- Splits `p` at the first edge whose destination equals `target`. -/
+def splitAtDst (target : ScopedVar) : List Edge → Option (List Edge × List Edge)
+  | [] => none
+  | e :: es =>
+      if e.dst == target then
+        some ([e], es)
+      else
+        match splitAtDst target es with
+        | some (c, suff) => some (e :: c, suff)
+        | none => none
+
+theorem splitAtDst_spec (target : ScopedVar) (p : List Edge) (c suff : List Edge)
+    (h : splitAtDst target p = some (c, suff)) :
+    c ++ suff = p ∧ 0 < c.length := by
+  induction p generalizing c suff with
+  | nil => simp [splitAtDst] at h
+  | cons e es ih =>
+      unfold splitAtDst at h
+      split at h
+      · injection h with hpair
+        injection hpair with hc hsuff
+        subst hc hsuff
+        simp
+      · cases hrec : splitAtDst target es with
+        | none => rw [hrec] at h; contradiction
+        | some res =>
+            rcases res with ⟨c', suff'⟩
+            rw [hrec] at h
+            injection h with hpair
+            injection hpair with hc hsuff
+            subst hc hsuff
+            have ⟨happ, hpos⟩ := ih c' suff' hrec
+            exact ⟨by simp [happ], by simp⟩
+
+/-- Splits a walk `p` into `(pref, cyc, suff)` where `cyc` is a non-empty closed cycle. -/
+def findCycleSplit : List Edge → Option (List Edge × List Edge × List Edge)
+  | [] => none
+  | e :: es =>
+      match splitAtDst e.src (e :: es) with
+      | some (cyc, suff) => some ([], cyc, suff)
+      | none =>
+          match findCycleSplit es with
+          | some (pref, cyc, suff) => some (e :: pref, cyc, suff)
+          | none => none
+
+theorem findCycleSplit_spec (p pref cyc suff : List Edge)
+    (h : findCycleSplit p = some (pref, cyc, suff)) :
+    pref ++ cyc ++ suff = p ∧ 0 < cyc.length := by
+  induction p generalizing pref cyc suff with
+  | nil => simp [findCycleSplit] at h
+  | cons e es ih =>
+      unfold findCycleSplit at h
+      cases hsp : splitAtDst e.src (e :: es) with
+      | some res =>
+          rcases res with ⟨c', suff'⟩
+          rw [hsp] at h
+          injection h with hpair
+          injection hpair with hpref hrest
+          injection hrest with hcyc hsuff
+          subst hpref hcyc hsuff
+          have ⟨happ, hpos⟩ := splitAtDst_spec e.src (e :: es) c' suff' hsp
+          exact ⟨by simpa using happ, hpos⟩
+      | none =>
+          rw [hsp] at h
+          cases hrec : findCycleSplit es with
+          | none => rw [hrec] at h; contradiction
+          | some res =>
+              rcases res with ⟨pref', cyc', suff'⟩
+              rw [hrec] at h
+              injection h with hpair
+              injection hpair with hpref hrest
+              injection hrest with hcyc hsuff
+              subst hpref hcyc hsuff
+              have ⟨happ, hpos⟩ := ih pref' cyc' suff' hrec
+              exact ⟨by simpa [List.cons_append] using congrArg (e :: ·) happ, hpos⟩
+
+theorem findCycleSplit_splice_lt (p pref cyc suff : List Edge)
+    (h : findCycleSplit p = some (pref, cyc, suff)) :
+    (pref ++ suff).length < p.length := by
+  have ⟨happ, hpos⟩ := findCycleSplit_spec p pref cyc suff h
+  have hlen : (pref ++ cyc ++ suff).length = p.length := congrArg List.length happ
+  simp only [List.length_append] at hlen ⊢
+  omega
+
+/-- Structurally recursive cycle extractor splicing out non-negative cycles up to `fuel` steps. -/
+def extractNegCycleFuel : Nat → List Edge → List Edge
+  | 0, _ => []
+  | fuel + 1, p =>
+      match findCycleSplit p with
+      | none => []
+      | some (pref, cyc, suff) =>
+          if edgeWeightSum cyc < 0 then
+            cyc
+          else
+            extractNegCycleFuel fuel (pref ++ suff)
+
+/-- Iteratively splices out non-negative cycles from a witness walk until a strictly negative cycle is found. -/
+def extractNegCycle (p : List Edge) : List Edge :=
+  extractNegCycleFuel p.length p
+
 /--
-Runs the fast O(V+E) / Bellman-Ford solver under `cfg` and immediately
-certifies the output via `verifyWitness` (SAT) or `verifyNegativeCycle` (UNSAT).
+Total constructive Bellman-Ford solver guaranteed (proved in `NfValidate.TotalCertification`)
+to return either a verified witness (`verifyWitness w edges = true`) or a verified negative
+cycle (`verifyNegativeCycle cyc edges = true`). Used as the mathematically unreachable
+fallback behind the fast O(V+E) solver so `checkStratCertified` is total without `uncertified`.
+-/
+def solveBellmanFordFallback (edges : List Edge) : StratCert :=
+  let verts := nub (edges.foldr (fun e acc => e.src :: e.dst :: acc) [])
+  let n := verts.length
+  let st := bfRelaxN edges n
+  match edges.find? (fun e => decide ((st e.src).1 + e.weight < (st e.dst).1)) with
+  | none =>
+      StratCert.valid (materializeWitness verts (fun v => (st v).1))
+  | some e =>
+      StratCert.invalid (extractNegCycle ((st e.src).2 ++ [e]))
+
+/--
+Runs the fast O(V+E) / Bellman-Ford solver under `cfg` and immediately certifies the
+output via `verifyWitness` (SAT) or `verifyNegativeCycle` (UNSAT), falling back to the
+formally verified total `solveBellmanFordFallback` if the fast path ever fails verification.
 -/
 def checkStratCertified (cfg : EvalConfig) (f : Formula) : StratCert :=
   let constraints := extractConstraintsWithSC cfg false 0 f
@@ -807,12 +952,12 @@ def checkStratCertified (cfg : EvalConfig) (f : Formula) : StratCert :=
       if verifyWitness w edges then
         StratCert.valid w
       else
-        StratCert.uncertified "Internal error: witness failed kernel checker"
+        solveBellmanFordFallback edges
   | StratificationResult.failure _ cycEdges =>
       if verifyNegativeCycle cycEdges edges then
         StratCert.invalid cycEdges
       else
-        StratCert.uncertified "Internal error: negative cycle failed kernel checker"
+        solveBellmanFordFallback edges
 
 def evaluateFormulaWithConfig (cfg : EvalConfig) (f : Formula) : StratificationResult :=
   match checkStratCertified cfg f with
@@ -822,9 +967,6 @@ def evaluateFormulaWithConfig (cfg : EvalConfig) (f : Formula) : StratificationR
         | [] => []
         | e0 :: _ => cycEdges.map (·.src) ++ [e0.src]
       StratificationResult.failure verts cycEdges
-  | StratCert.uncertified _ =>
-      let constraints := extractConstraintsWithSC cfg false 0 f
-      StratificationResult.failure [] (buildEdges constraints)
 
 /-- Pure strict Quine weak stratification (no SC exemptions). -/
 def evaluateStratification (f : Formula) : StratificationResult :=

@@ -40,6 +40,12 @@ theorem certified_strict_complete_contract
     ¬ ∃ ctx, IsStratified f ctx :=
   certified_strict_complete f cyc h
 
+/-- Frozen contract: Total certification (valid witness or negative-cycle refutation, no uncertified fallback). -/
+theorem certified_stratification_total_contract (cfg : EvalConfig) (f : Formula) :
+    (∃ w, checkStratCertified cfg f = StratCert.valid w ∧ IsStratifiedWithSC cfg false 0 f (lookupWitness w)) ∨
+    (∃ cyc, checkStratCertified cfg f = StratCert.invalid cyc ∧ ¬ ∃ ctx, IsStratifiedWithSC cfg false 0 f ctx) :=
+  certified_stratification_total cfg f
+
 /-- Frozen contract: Legacy `evaluateStratification` soundness wrapper. -/
 theorem stratification_sound_contract
     (f : Formula) (w : StratificationWitness)

@@ -432,9 +432,6 @@ def main (args : List String) : IO Unit := do
             let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]
             IO.eprintln s!"Extensionality Collision: {formatDetailedCycleSandbox verts cyc}"
             IO.Process.exit 1
-        | StratCert.uncertified msg =>
-            IO.eprintln s!"Uncertified: {msg}"
-            IO.Process.exit 3
 
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout

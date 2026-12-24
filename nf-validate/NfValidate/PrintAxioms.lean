@@ -38,6 +38,7 @@ private def zeroAxiomKernelDefs : List Name :=
   , ``extractConstraintsWithSC
   , ``buildEdges
   , ``relaxEdges
+  , ``solveBellmanFordFallback
   ]
 
 /-- Core certification & graph-theory theorems that MUST be `Classical.choice`-free. -/
@@ -53,6 +54,8 @@ private def constructiveTheorems : List Name :=
   , ``path_has_duplicate
   , ``negative_cycle_of_update
   , ``cycleWeightSum_negative_of_strict_ineq
+  , ``NfValidate.TotalCertification.solveBellmanFordFallback_valid
+  , ``NfValidate.TotalCertification.solveBellmanFordFallback_invalid
   ]
 
 /-- End-to-end solver contract theorems audited under standard Lean axioms only. -/
@@ -61,12 +64,15 @@ private def standardAxiomContracts : List Name :=
   , ``NfValidate.Statements.certified_strict_sound_contract
   , ``NfValidate.Statements.certified_stratification_complete_contract
   , ``NfValidate.Statements.certified_strict_complete_contract
+  , ``NfValidate.Statements.certified_stratification_total_contract
   , ``NfValidate.Statements.stratification_sound_contract
   , ``NfValidate.Statements.checkStrat_sound_contract
   , ``certified_stratification_sound
   , ``certified_strict_sound
   , ``certified_stratification_complete
   , ``certified_strict_complete
+  , ``certified_stratification_total
+  , ``stratification_decidable_with_sc
   , ``stratification_sound
   , ``checkStrat_sound
   , ``k_iteration_bound
