@@ -147,12 +147,66 @@ partial def tarjanSCC (d : DAG) (v : NodeId) (state : TarjanState) : TarjanState
   else
     s2
 
-def findSCCs (d : DAG) : List (List NodeId) :=
-  let nodes := d.nodes.toList.map (fun (id, _) => id)
-  let finalState := nodes.foldl (fun state v =>
-    if lookupIdx v state.indices != 0 then state else tarjanSCC d v state
-  ) {}
-  finalState.sccs
+/-- Iterative O(V+E) Tarjan SCC decomposition over all directed edges of `d`. -/
+def findSCCs (d : DAG) : List (List NodeId) := Id.run do
+  let n := d.nodes.size
+  if n == 0 then return []
+
+  let mut adj : Array (Array Nat) := Array.replicate n #[]
+  for e in d.edges do
+    if e.src.id < n && e.dst.id < n then
+      adj := adj.set! e.src.id (adj[e.src.id]!.push e.dst.id)
+
+  let mut dfn : Array Nat := Array.replicate n 0
+  let mut low : Array Nat := Array.replicate n 0
+  let mut onStack : Array Bool := Array.replicate n false
+  let mut tarjanStack : Array Nat := #[]
+  let mut timer : Nat := 1
+  let mut sccs : List (List NodeId) := []
+
+  for start in [:n] do
+    if dfn[start]! == 0 then
+      let mut callStack : Array (Nat × Nat) := #[(start, 0)]
+      dfn := dfn.set! start timer
+      low := low.set! start timer
+      timer := timer + 1
+      tarjanStack := tarjanStack.push start
+      onStack := onStack.set! start true
+
+      while !callStack.isEmpty do
+        let (u, ni) := callStack.back!
+        let neighbors := adj[u]!
+        if ni < neighbors.size then
+          callStack := callStack.set! (callStack.size - 1) (u, ni + 1)
+          let v := neighbors[ni]!
+          if dfn[v]! == 0 then
+            dfn := dfn.set! v timer
+            low := low.set! v timer
+            timer := timer + 1
+            tarjanStack := tarjanStack.push v
+            onStack := onStack.set! v true
+            callStack := callStack.push (v, 0)
+          else if onStack[v]! then
+            if dfn[v]! < low[u]! then
+              low := low.set! u dfn[v]!
+        else
+          callStack := callStack.pop
+          if !callStack.isEmpty then
+            let (p, _) := callStack.back!
+            if low[u]! < low[p]! then
+              low := low.set! p low[u]!
+          if low[u]! == dfn[u]! then
+            let mut comp : List NodeId := []
+            let mut done := false
+            while !done && !tarjanStack.isEmpty do
+              let w := tarjanStack.back!
+              tarjanStack := tarjanStack.pop
+              onStack := onStack.set! w false
+              comp := NodeId.mk w :: comp
+              if w == u then done := true
+            sccs := comp :: sccs
+
+  return sccs
 
 -- 4. Existential Projection Collapse
 

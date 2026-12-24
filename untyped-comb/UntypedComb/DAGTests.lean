@@ -97,4 +97,26 @@ def testRealizabilityNegativeMcmAndTightBudget : Bool :=
 
 #eval testRealizabilityNegativeMcmAndTightBudget
 
+-- Test: SCC-scoped Karp MCM computes exact minimum across disjoint SCCs and respects per-SCC vertex cap
+def testSccScopedMcmAndCap : Bool :=
+  -- Component 1: 2-node positive cycle (mean +2/2 = +1)
+  -- Component 2: 3-node negative cycle (mean -1/3)
+  let nodes : Array (NodeId × Comb) := #[
+    (⟨0⟩, Comb.var "a0"), (⟨1⟩, Comb.var "a1"),
+    (⟨2⟩, Comb.var "b0"), (⟨3⟩, Comb.var "b1"), (⟨4⟩, Comb.var "b2")
+  ]
+  let edges : Array Edge := #[
+    { src := ⟨0⟩, dst := ⟨1⟩, weight := 1 },
+    { src := ⟨1⟩, dst := ⟨0⟩, weight := 1 },
+    { src := ⟨2⟩, dst := ⟨3⟩, weight := 0 },
+    { src := ⟨3⟩, dst := ⟨4⟩, weight := 0 },
+    { src := ⟨4⟩, dst := ⟨2⟩, weight := -1 }
+  ]
+  let d : DAG := { nodes := nodes, edges := edges }
+  let exactOk := calculateMinimumCycleMeanExactWithCap d 4 == some { num := -1, den := 3 }
+  let capOk := calculateMinimumCycleMeanExactWithCap d 2 == none
+  exactOk && capOk
+
+#eval testSccScopedMcmAndCap
+
 end UntypedComb

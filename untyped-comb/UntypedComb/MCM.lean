@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import UntypedComb.Core
 import UntypedComb.DAG
 import UntypedComb.Diagnostic
@@ -40,25 +41,21 @@ private def optRatMin (a b : Option RatFrac) : Option RatFrac :=
   | x, none => x
   | some x, some y => some (if ratLt y x then y else x)
 
-/--
-Exact integer/rational implementation of Karp's Minimum Cycle Mean (MCM) algorithm.
-Uses `Option Int` DP states (no IEEE-754 floating-point sentinels) and exact integer
-cross-multiplication for all fraction comparisons.
--/
-def calculateMinimumCycleMeanExact (d : DAG) : Option RatFrac :=
-  let n := d.nodes.size
-  if n == 0 then none else
+/-- Default per-SCC vertex budget guarding against O(V^2) Karp DP blowup (matches Rust `ResourceBudget::max_mcm_vertices`). -/
+def defaultMaxMcmVertices : Nat := 512
 
+private def karpMcmOnSubgraph (n : Nat) (edges : List (Nat × Nat × Int)) : Option RatFrac :=
+  if n == 0 || edges.isEmpty then none else
   let incomingEdges := (List.range n).map (fun v =>
-    d.edges.toList.filter (fun e => e.dst.id == v)
+    edges.filter (fun (_, dst, _) => dst == v)
   )
 
   let stepF (f_prev : List (Option Int)) : List (Option Int) :=
     (List.range n).map (fun v =>
       let edges_v := incomingEdges.getD v []
-      edges_v.foldl (fun acc e =>
-        match f_prev.getD e.src.id none with
-        | some u_val => optIntMin acc (some (u_val + e.weight))
+      edges_v.foldl (fun acc (src, _, w) =>
+        match f_prev.getD src none with
+        | some u_val => optIntMin acc (some (u_val + w))
         | none => acc
       ) none
     )
@@ -89,6 +86,46 @@ def calculateMinimumCycleMeanExact (d : DAG) : Option RatFrac :=
       ) none
       optRatMin best maxV
   ) none
+
+/--
+SCC-scoped exact integer/rational Karp Minimum Cycle Mean (MCM) algorithm with
+a per-SCC vertex budget (`maxSccVerts`).
+Skips acyclic singleton SCCs with zero DP allocation, guards against O(V^2) blowup
+on oversized SCCs (returning `none`), and takes the exact `RatFrac` minimum across
+all cyclic SCCs (1-to-1 parity with Rust `ExecutionLimits::compute_for_graph_with_budget`).
+-/
+def calculateMinimumCycleMeanExactWithCap (d : DAG) (maxSccVerts : Nat := defaultMaxMcmVertices) :
+    Option RatFrac := Id.run do
+  let n := d.nodes.size
+  if n == 0 then return none
+  let sccs := findSCCs d
+  let mut best : Option RatFrac := none
+  for scc in sccs do
+    if isCyclicSCC scc d then
+      if scc.length > maxSccVerts then
+        return none
+      let mut localMap : Std.HashMap Nat Nat := {}
+      let mut idx := 0
+      for node in scc do
+        localMap := localMap.insert node.id idx
+        idx := idx + 1
+      let mut localEdges : List (Nat × Nat × Int) := []
+      for e in d.edges do
+        match localMap[e.src.id]?, localMap[e.dst.id]? with
+        | some lu, some lv => localEdges := (lu, lv, e.weight) :: localEdges
+        | _, _ => pure ()
+      match karpMcmOnSubgraph scc.length localEdges with
+      | some cand => best := optRatMin best (some cand)
+      | none => pure ()
+  return best
+
+/--
+Exact integer/rational implementation of Karp's Minimum Cycle Mean (MCM) algorithm.
+Uses SCC decomposition with the default `defaultMaxMcmVertices` cap, `Option Int` DP
+states, and exact integer cross-multiplication for all fraction comparisons.
+-/
+def calculateMinimumCycleMeanExact (d : DAG) : Option RatFrac :=
+  calculateMinimumCycleMeanExactWithCap d defaultMaxMcmVertices
 
 /-- Backwards-compatible `Float` projection of `calculateMinimumCycleMeanExact`. -/
 def calculateMinimumCycleMean (d : DAG) : Option Float :=
