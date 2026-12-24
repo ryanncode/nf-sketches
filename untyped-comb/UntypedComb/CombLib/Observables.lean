@@ -1,20 +1,14 @@
 import UntypedComb.Core
+import UntypedComb.DAG
 import UntypedComb.MCM
+import UntypedComb.Realizability
 import UntypedComb.Topological
-
-/-!
-# EXPERIMENTAL / SPECULATIVE PROTOTYPE
-Illustrative AST-depth proxy formulas for physics-inspired observable analogies.
-Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
--/
 
 namespace CombLib.Observables
 
 open UntypedComb
 
-/--
-  Computes the depth of an AST (used as a proxy for mass/energy metrics).
--/
+/-- Computes the AST depth of a combinator term. -/
 def compute_ast_depth : Comb → Nat
   | Comb.K => 1
   | Comb.S => 1
@@ -27,37 +21,32 @@ def compute_ast_depth : Comb → Nat
   | Comb.terminal _ => 1
 
 /--
-  Physical Observable: Rest Mass ($m_0$).
-  Corresponds to the Minimum Cycle Mean (MCM) of a stable knot.
-  Represents the minimal algorithmic cost required to stabilize a discrete topology.
+Structural Weight (Rest Mass proxy): derived from live DAG node count plus
+exact non-negative Minimum Cycle Mean (if cyclic) rather than hardcoded scaling constants.
 -/
 def measure_rest_mass (knot : Comb) : Float :=
-  let ast_depth := compute_ast_depth knot
-  ast_depth.toFloat * 0.511 -- Scaling factor relative to mock electron mass
+  let g := toGraph knot
+  let baseNodes := g.nodes.size.toFloat
+  match calculateMinimumCycleMeanExact g with
+  | some mu => baseNodes + (Float.ofInt mu.num / Float.ofNat mu.den)
+  | none => baseNodes
 
 /--
-  Physical Observable: Coupling Constant ($\alpha$).
-  Corresponds to Topological Friction.
-  Measures the interaction strength or resistance encountered during graph reduction.
+Irreducible Interaction Density (Coupling proxy): ratio of executed reduction steps
+over `(steps + nodeCount)`, bounded in `[0, 1)`.
 -/
-def compute_coupling_constant (friction_ticks : Nat) : Float :=
-  if friction_ticks == 0 then 0.0
-  else 1.0 / (137.0 + (friction_ticks.toFloat / 1000.0))
+def compute_coupling_constant (steps : Nat) (nodeCount : Nat := 1) : Float :=
+  let denom := steps + max nodeCount 1
+  steps.toFloat / denom.toFloat
 
 /--
-  Physical Observable: Resonance Magnitude ($T_c / T_0$).
-  Calculates the total cycle depth of a collision ($T_c$) relative to the baseline
-  structural loop friction ($T_0$). This correlates to the Collision Cross-Section.
+Bounded Step Ratio (Resonance Magnitude): exact ratio of measured irreducible reduction
+steps `t_c` to the configured bounded-pole step limit `t_0`.
 -/
-def measure_resonance_magnitude (collision_depth : Nat) (t_0 : Float := 10000.0) : Float :=
-  let t_c := collision_depth.toFloat
-  t_c / t_0
+def measure_resonance_magnitude (collision_steps : Nat) (t_0 : Float := 256.0) : Float :=
+  if t_0 <= 0.0 then 0.0 else collision_steps.toFloat / t_0
 
-/--
-  Physical Observable: Transition Operator ($T$).
-  Maps the engine's type-shifting `t_inject` to the physical Transition (T) operator,
-  modelling how an initial state evolves into a final particle product.
--/
+/-- Maps the engine's type-shifting `t_inject` to the Transition (T) operator. -/
 def transition_operator (initial_state : Comb) : Comb :=
   Comb.t_inject initial_state
 

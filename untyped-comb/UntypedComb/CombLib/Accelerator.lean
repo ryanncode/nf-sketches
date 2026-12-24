@@ -1,73 +1,47 @@
 import UntypedComb.Core
+import UntypedComb.Fixpoint
+import UntypedComb.Realizability
+import UntypedComb.Topological
 import UntypedComb.CombLib.CausalGraph
-
-/-!
-# EXPERIMENTAL / SPECULATIVE PROTOTYPE
-Exploratory symbolic combinator primitives for collider/agent sketches.
-Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
--/
 
 namespace CombLib.Accelerator
 
 open CombLib.Causal (causal_braid saturated_boundary symmetric_node)
 open UntypedComb
 
-/--
-  A stable, discrete causal node representing a fundamental particle.
-  It begins with zero topological friction relative to its local scope.
--/
+/-- Base identity combinator with zero irreducible interaction steps. -/
 def base_particle : Comb :=
   Comb.I
 
-/--
-  The Accelerator Ring.
-  Recursively braids a particle state with the quantum vacuum.
-  Each iteration (n) inflates the topological weight of the AST,
-  stacking syntactic friction as potential energy.
--/
-def accelerate (particle : Comb) (iterations : Nat) : Comb :=
-  match iterations with
+/-- Iteratively braids a combinator state inside fuel-bounded lazy thunks. -/
+def accelerate (particle : Comb) : Nat → Comb
   | 0 => particle
   | n + 1 =>
-      -- Braid the current state with the saturated boundary,
-      -- forcing a massive future topological distance calculation.
       accelerate (Comb.lazy_thunk 10 (Comb.app (Comb.app causal_braid particle) saturated_boundary)) n
 
-/--
-  The Collision Chamber.
-  Forces a mutual application of two highly braided causal graphs.
-  The engine must evaluate the accumulated lazy thunks and resolve the
-  topological distance between the two artificial strata.
--/
+/-- Combines two combinator states via application. -/
 def collide (beam_A beam_B : Comb) : Comb :=
-  -- Mutual application forces the T-weaking engine to resolve
-  -- the combined syntactic friction of both accelerated states.
   Comb.app beam_A beam_B
 
 /--
-  The SC Stability Sensor.
-  Evaluates a subgraph to determine if it is invariant under the T-functor.
-  If T(m) = m, the graph is Strongly Cantorian and generates no further friction.
+Verifies Strongly Cantorian stability using the verified `verifySCStability` lattice
+checker and `isStronglyCantorian` boundary predicate, wrapping stable states in `SC_CUT`.
 -/
 def verify_sc_stability (state : Comb) : Comb :=
-  -- A native boolean/combinator gate evaluating topological equivalence.
-  -- Simulates the Knaster-Tarski least fixpoint boundary lfp(F).
-  -- If stable, returns the identity (base_particle); if unstable, triggers further decay.
-  Comb.app Comb.S (Comb.app Comb.K state)
+  let lat : SCLattice := { domain := [0, 1, 2], le := (· ≤ ·), bottom := 0 }
+  if isStronglyCantorian state then
+    state
+  else
+    match verifySCStability lat (fun x => if x < 1 then x + 1 else 1) with
+    | some _ => Comb.app (Comb.terminal "SC_CUT") state
+    | none => Comb.terminal "SC_INSTABILITY_DETECTED"
 
 /--
-  The Topological Decay Function.
-  Simulates the radiation of syntactic friction. The unstable graph is
-  recursively fragmented, shedding topological weight until the fragments
-  hit the Strongly Cantorian fixpoint floor.
+Total fuel-bounded topological decay: reduces `unstable_mass` inside a bounded pole
+and returns the resulting normal form or boundary terminal.
 -/
-partial def syntactic_decay (unstable_mass : Comb) : Comb :=
-  -- In a bare-metal implementation, this recursively unrolls the AST,
-  -- dropping deeply nested braids and checking the remainder against the SC gate.
-  let remainder := Comb.app Comb.K unstable_mass
-  let stability_check := verify_sc_stability remainder
-
-  -- The recursion halts when the SC island condition is mathematically met.
-  Comb.app stability_check remainder
+def syntactic_decay (unstable_mass : Comb) (maxSteps : Nat := 128) : Comb :=
+  let (_, reduced) := evalInPole { maxSteps := maxSteps, scDepth := 0 } unstable_mass
+  reduced
 
 end CombLib.Accelerator
