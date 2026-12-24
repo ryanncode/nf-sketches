@@ -119,4 +119,30 @@ def testSccScopedMcmAndCap : Bool :=
 
 #eval testSccScopedMcmAndCap
 
+-- Test: Multi-node disconnected cycle GC reclaims 1-, 2-, and 3-node floating cycles while preserving rooted graphs
+def testReclaimDisconnectedCycles : Bool :=
+  let nodes : Array (NodeId × Comb) := #[
+    (⟨0⟩, Comb.var "root"),
+    (⟨1⟩, Comb.var "liveA"), (⟨2⟩, Comb.var "liveB"),
+    (⟨3⟩, Comb.var "loop1"),
+    (⟨4⟩, Comb.var "cyc2A"), (⟨5⟩, Comb.var "cyc2B"),
+    (⟨6⟩, Comb.var "cyc3X"), (⟨7⟩, Comb.var "cyc3Y"), (⟨8⟩, Comb.var "cyc3Z")
+  ]
+  let edges : Array Edge := #[
+    { src := ⟨0⟩, dst := ⟨1⟩, weight := 0 },
+    { src := ⟨1⟩, dst := ⟨2⟩, weight := 0 },
+    { src := ⟨2⟩, dst := ⟨1⟩, weight := 0 },
+    { src := ⟨3⟩, dst := ⟨3⟩, weight := 0 },
+    { src := ⟨4⟩, dst := ⟨5⟩, weight := 0 },
+    { src := ⟨5⟩, dst := ⟨4⟩, weight := 0 },
+    { src := ⟨6⟩, dst := ⟨7⟩, weight := 0 },
+    { src := ⟨7⟩, dst := ⟨8⟩, weight := 0 },
+    { src := ⟨8⟩, dst := ⟨6⟩, weight := 0 }
+  ]
+  let d : DAG := { nodes := nodes, edges := edges }
+  let gc := reclaimDisconnectedCycles d [⟨0⟩]
+  gc.nodes.size == 3 && gc.edges.size == 3
+
+#eval testReclaimDisconnectedCycles
+
 end UntypedComb

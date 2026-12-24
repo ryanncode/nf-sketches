@@ -266,4 +266,47 @@ def compileAcyclic (c : Comb) : Comb :=
 def DAG.reduce (c : Comb) : Comb :=
   UntypedComb.normalize (compileAcyclic c)
 
+/--
+Reclaims arbitrary disconnected cyclic islands (1-node, 2-node, and k-node cycles
+unreachable from `roots`) while preserving all nodes reachable from `roots`
+(1-to-1 operational parity with `monist-comb`'s multi-node `cycle_gc`).
+-/
+def reclaimDisconnectedCycles (d : DAG) (roots : List NodeId) : DAG := Id.run do
+  let n := d.nodes.size
+  if n == 0 then return d
+
+  let mut adj : Array (Array Nat) := Array.replicate n #[]
+  for e in d.edges do
+    if e.src.id < n && e.dst.id < n then
+      adj := adj.set! e.src.id (adj[e.src.id]!.push e.dst.id)
+
+  let mut reachable : Array Bool := Array.replicate n false
+  let mut queue : Array Nat := #[]
+  for r in roots do
+    if r.id < n && !reachable[r.id]! then
+      reachable := reachable.set! r.id true
+      queue := queue.push r.id
+
+  let mut qHead := 0
+  while qHead < queue.size do
+    let u := queue[qHead]!
+    qHead := qHead + 1
+    for v in adj[u]! do
+      if !reachable[v]! then
+        reachable := reachable.set! v true
+        queue := queue.push v
+
+  -- Identify nodes belonging to cyclic SCCs that are completely unreachable from roots
+  let sccs := findSCCs d
+  let mut reclaimed : Array Bool := Array.replicate n false
+  for scc in sccs do
+    if isCyclicSCC scc d && scc.all (fun nid => nid.id < n && !reachable[nid.id]!) then
+      for nid in scc do
+        reclaimed := reclaimed.set! nid.id true
+
+  let keptNodes := d.nodes.filter (fun (nid, _) => nid.id < n && !reclaimed[nid.id]!)
+  let keptEdges := d.edges.filter (fun e =>
+    e.src.id < n && e.dst.id < n && !reclaimed[e.src.id]! && !reclaimed[e.dst.id]!)
+  return { nodes := keptNodes, edges := keptEdges }
+
 end UntypedComb
