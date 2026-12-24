@@ -21,19 +21,17 @@ This repository functions as the theoretical **laboratory**—utilizing Lean's t
 
 ## Practical Setup
 
-The environment is built utilizing Lean 4, which acts as the static verification oracle. 
-
-To initialize the operational environment across all sub-modules (`nf-validate`, `parse-strat`, `seq-embed`, and `untyped-comb`), execute the provided build scripts:
+All four Lake packages (`nf-validate`, `parse-strat`, `seq-embed`, and `untyped-comb`) are completely Mathlib-free and build directly on Lean 4's core `Init` library using only `elan`. Always enter each package directory before invoking `lake` so `elan` loads the pinned toolchain:
 
 ```bash
 #| label: build-script
 #| eval: false
 
-./update-lean.sh
-lake build
+cd nf-validate && lake build
+cd ../untyped-comb && lake build
+cd ../seq-embed && lake build
+cd ../parse-strat && lake build
 ```
-
-These commands synchronize the mathematical verification matrices with the exact `mathlib` cache required for the topological algorithms.
 
 ---
 

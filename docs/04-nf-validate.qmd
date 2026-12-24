@@ -73,4 +73,4 @@ theorem no_valid_context_for_negative_cycle {edges : List Edge}
   omega
 ```
 
-This rigid bound mathematically proves that a closed loop with a strictly negative weight precludes any valid semantic interpretation. This geometric foundation allows the engine to analyze self-referential graph reductions securely before deploying them to the untyped combinatory backend.
+This rigid bound mathematically proves that a closed loop with a strictly negative weight precludes any valid semantic interpretation. Paired with a total, zero-axiom constructive Bellman-Ford fallback (`TotalCertification.lean`) and a build-time `NfValidate.PrintAxioms` gate auditing 36 core declarations (zero axioms in executable checkers, zero `Classical.choice` in core certification proofs, flat `Type 0`/`Prop` contracts, and zero Mathlib dependency), every formula produces either a certified satisfying witness or a certified negative cycle—with no uncertified branch—before reaching the untyped combinatory backend.

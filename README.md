@@ -76,7 +76,7 @@ The repository separates formal stratification proofs, interactive theorem provi
 
 ### 1. `nf-validate`: Core Stratification Library & Formal Proofs
 
-Reduces weak stratification of first-order NF formulas to weighted difference-constraint graphs solved via a three-stage pipeline: a linear-time equality BFS solver, iterative Tarjan zero-weight SCC contraction with Kahn DAG shortest paths, and a Bellman-Ford fallback. Every positive witness and negative-weight cycle is checked by zero-axiom executable verifiers backed by machine-checked soundness, completeness, and constructive finite-list pigeonhole proofs. A build-time audit gate (`NfValidate.PrintAxioms`) verifies that the core checkers use zero axioms, the core certification proofs use zero `Classical.choice`, and every audited contract lives flat in `Type 0`/`Prop` with no `sorry`, `native_decide`, or universe polymorphism.
+Reduces weak stratification of first-order NF formulas to weighted difference-constraint graphs solved via a three-stage pipeline: a linear-time equality BFS solver, iterative Tarjan zero-weight SCC contraction with Kahn DAG shortest paths, and a total constructive Bellman-Ford fallback (`TotalCertification.lean`) that eliminates any uncertified branch. Every positive witness and negative-weight cycle is checked by zero-axiom executable verifiers backed by machine-checked soundness, completeness, and constructive finite-list pigeonhole proofs. A build-time audit gate (`NfValidate.PrintAxioms`) checks 36 core declarations, confirming that the executable checkers use zero axioms, the core certification proofs use zero `Classical.choice`, and every audited contract lives flat in `Type 0`/`Prop` with no `sorry`, `native_decide`, or universe polymorphism.
 
 ### 2. `parse-strat`: Interactive Theorem Prover & SMT-LIB Auditor
 
@@ -88,11 +88,11 @@ A deep embedding of Gentzen's Sequent Calculus in Lean that gates comprehension 
 
 ### 4. `untyped-comb`: Bounded Combinatory Logic & Interactive Realizability
 
-A variable-free combinatory execution laboratory (`S`, `K`, `I`, `U`) featuring fuel-enforced lazy thunks, hash-consed DAGs and cyclic fixpoint graphs, Tarjan SCC flattening, exact integer/rational Karp Minimum Cycle Mean (MCM) bounds, algorithmic `T`-weaking, and core Church encodings. It also includes a total, constructive bounded-pole interactive realizability layer (`UntypedComb.Realizability`) that specifies open untyped terms via counter-environments and Karp MCM step budgets rather than restrictive static termination types.
+A variable-free combinatory execution laboratory (`S`, `K`, `I`, `U`) featuring SKI bracket abstraction, fuel-enforced lazy thunks, hash-consed DAGs with multi-node disconnected cycle reclamation, iterative Tarjan SCC flattening, SCC-scoped exact integer/rational Karp Minimum Cycle Mean (MCM) bounds (`UntypedComb.MCM`), verified Knaster-Tarski fixpoint lattice laws, a law-bearing `InteractionMonoid`, total checked algorithmic `T`-weaking, live `NfValidate` diagnostics, and core Church and Frege-Russell encodings. It also includes a total, constructive bounded-pole interactive realizability layer (`UntypedComb.Realizability`) that specifies open untyped terms via counter-environments and Karp MCM step budgets rather than restrictive static termination types.
 
 ### Experimental Sketches
 
-Several exploratory modules are clearly separated from the verified core and remain work-in-progress interface sketches rather than formally proved results: `nf-validate/Experimental/BowlerTranslation.lean`, the categorical signatures in `UntypedComb/Categorical.lean` (alongside `YonedaTest.lean` and `RelativeAdjunction.lean`), partial combinator sketches (`Diagnostic.lean`, `FregeRussell.lean`, `Cardinals.lean`, `Holographic.lean`), and speculative physics/agent simulations (`Observables`, `Spectrometer`, `Particles`, `Accelerator`, `Agent`, `ColliderSimulation`, `AgenticReflection`, `AgenticPlanning`).
+Several exploratory modules are clearly separated from the verified core and remain work-in-progress interface sketches rather than formally proved results: `nf-validate/Experimental/BowlerTranslation.lean`, the categorical signatures in `UntypedComb/Categorical.lean` (alongside `YonedaTest.lean` and `RelativeAdjunction.lean`), placeholder cardinal multiplication in `Cardinals.lean`, symbolic exclusion wrappers in `Holographic.lean`, and exploratory physics/agent models (`Particles.lean`, `Agent.lean`).
 
 ---
 

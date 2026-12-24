@@ -8,11 +8,11 @@ This Lean module bypasses the Calculus of Inductive Constructions to establish a
 
 Standard execution of highly saturated impredicative sets (e.g., $V \in V$) exhausts memory boundaries due to unbounded recursion. `untyped-comb` solves this through:
 
-1. **Algorithmic T-Weaking**: Implements Thomas Forster's $T$-operator ($x \mapsto \iota"x$) as a topological shift that stabilizes impredicative level offsets.
-2. **Acyclic Combinatorial Translation**: Uses hash-consed Directed Acyclic Graphs (DAGs) and single-pass Tarjan strongly connected component (SCC) contraction to isolate cyclic regressions cleanly.
-3. **Exact Karp MCM & Bounded Lazy Reduction**: Pairs fuel-enforced `lazy_thunk` suspensions with exact integer/rational Karp Minimum Cycle Mean (MCM) bounds (`UntypedComb.MCM`)—eliminating floating-point approximation drift—to establish firm K-Iteration limits that halt negative-weight cycles at zero steps.
+1. **Algorithmic T-Weaking**: Implements Thomas Forster's $T$-operator ($x \mapsto \iota"x$) as a total checked topological shift (`Topological.lean`) that stabilizes impredicative level offsets and explicitly rejects downward shifts.
+2. **Acyclic Combinatorial Translation & Cycle GC**: Uses hash-consed Directed Acyclic Graphs (DAGs), iterative $O(V+E)$ Tarjan strongly connected component (SCC) contraction, and multi-node disconnected cycle reclamation (`reclaimDisconnectedCycles`) to isolate cyclic regressions cleanly.
+3. **SCC-Scoped Karp MCM, Fixpoints & Interaction Monoids**: Pairs fuel-enforced `lazy_thunk` suspensions with SCC-scoped exact integer/rational Karp Minimum Cycle Mean (MCM) bounds (`UntypedComb.MCM`, capped at 512 vertices per SCC by default), verified Knaster-Tarski fixpoint lattice laws (`Fixpoint.lean`), and a law-bearing `InteractionMonoid` (`InteractionMonoid.lean`) to establish firm K-Iteration limits that halt negative-weight cycles at zero steps.
 4. **Bounded-Pole Interactive Realizability (`UntypedComb.Realizability`)**: Rather than forcing untyped self-referential combinators into a restrictive static termination type system, open terms are specified behaviorally by coupling them with counter-environments and checking convergence inside a Karp-MCM-bounded pole—backed by constructive adequacy and fuel-monotonicity theorems mirrored 1-to-1 in Rust's `monist-comb`.
-5. **Combinatory Standard Library (`CombLib`)**: Provides Church-encoded booleans, numerals, recursion, lists, and self-models alongside experimental sketches for Frege-Russell numerals, cardinals, and categorical NF semantics.
+5. **Combinatory Standard Library (`CombLib`)**: Provides Church-encoded booleans, numerals, recursion, lists, self-models, bracket-abstracted Frege-Russell numerals (`FregeRussell.lean`), and live pole-telemetry diagnostics alongside experimental sketches for cardinal multiplication, holographic exclusion, and categorical NF semantics.
 
 ## Build and Run
 

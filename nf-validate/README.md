@@ -32,10 +32,10 @@ Every formula graph passes through a deterministic three-stage solver:
 
 ### 3. Machine-Checked Certification & Canonicity Audit
 
-Certification is decoupled from solver heuristics through two total, structurally recursive checkers (`verifyWitness` and `verifyNegativeCycle`) backed by formal proofs in `StratificationSoundness.lean`:
+Certification is decoupled from solver heuristics through two total, structurally recursive checkers (`verifyWitness` and `verifyNegativeCycle`) backed by a zero-axiom constructive Bellman-Ford fallback (`TotalCertification.lean`) and formal proofs in `StratificationSoundness.lean`:
 
-* **Bounded Convergence & Cycle Extraction:** `KIterationBound.lean`, `TelescopingSum.lean`, and `NegativeCycleExtraction.lean` establish Bellman-Ford monotonicity, telescoping negative-cycle contradictions, and a self-contained constructive finite-list Pigeonhole Principle in pure Lean 4 `Init` (with zero Mathlib dependency).
-* **Automated Axiom & Flat-Universe Gate:** `NfValidate.PrintAxioms` audits 30 core declarations at build time, confirming that the executable checkers depend on zero axioms, the core certification and pigeonhole proofs depend on zero `Classical.choice`, no audited contract uses `sorry`, `native_decide`, or custom axioms, and every contract lives flat in `Type 0`/`Prop` with zero universe polymorphism.
+* **Total Certification & Cycle Extraction:** `KIterationBound.lean`, `TelescopingSum.lean`, `NegativeCycleExtraction.lean`, and `TotalCertification.lean` establish Bellman-Ford monotonicity, telescoping negative-cycle contradictions, a self-contained constructive finite-list Pigeonhole Principle, and total certification (`StratCert.valid` or `StratCert.invalid`, with no uncertified fallback branch) in pure Lean 4 `Init` with zero Mathlib dependency.
+* **Automated Axiom & Flat-Universe Gate:** `NfValidate.PrintAxioms` audits 36 core declarations at build time, confirming that the executable checkers and fallback solver depend on zero axioms, the core certification and pigeonhole proofs depend on zero `Classical.choice`, no audited contract uses `sorry`, `native_decide`, or custom axioms, and every contract lives flat in `Type 0`/`Prop` with zero universe polymorphism.
 
 ## Building & Running
 
