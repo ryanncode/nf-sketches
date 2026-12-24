@@ -1,46 +1,50 @@
 import UntypedComb.Core
+import UntypedComb.Translation
 import UntypedComb.CombLib.Booleans
 import UntypedComb.CombLib.Lists
-import UntypedComb.CombLib.Recursion
 
 /-!
-# EXPERIMENTAL / PROTOTYPE SKETCH
-Early Frege-Russell numeral encodings (contains placeholder `Num1`).
-Quarantined from the verified core; see `prd-nf-sketches.md` §6.3.
+# Frege-Russell Numerals in Untyped Combinatory Logic
+
+Models finite sets as Church-encoded lists and Frege-Russell cardinals `Num_k`
+as predicates recognizing lists of cardinality `k`, constructed via genuine SKI
+bracket abstraction (`UntypedComb.abstractVar`):
+- `Num0 = isNil` (set of all 0-element sets)
+- `fregeSucc = λn s. and (not (isNil s)) (n (tail s))`
+- `Num1 = fregeSucc Num0` (set of all 1-element sets)
+- `Num2 = fregeSucc Num1` (set of all 2-element sets)
 -/
 
 namespace UntypedComb.CombLib.FregeRussell
 
 open Comb
+open UntypedComb
 open UntypedComb.Booleans
+open UntypedComb.CombLib.Lists
 
-/--
-A set in this encoding is a predicate `S : Element -> Boolean`.
-A set is empty if for all x, `S x = false`. In our finite untyped environment,
-we can't iterate over "all x". But we can model sets as Lists and then define Frege numerals.
-
-A Frege-Russell numeral `N` is the set of all sets of size `N`.
-Here we define a function `isSizeZero : List -> Boolean`.
-`isSizeZero = isNil`
-The Frege-Russell numeral 0 is the set of all empty sets.
-`Num0 = \s. isNil s`
--/
-
+/-- Frege-Russell numeral 0: recognizes empty lists (`λs. isNil s`). -/
 def Num0 : Comb :=
   UntypedComb.CombLib.Lists.isNil
 
 /--
-To check if a list has size 1:
-`isSizeOne = \s. and (not (isNil s)) (isNil (tail s))`
-This is difficult to express purely in raw combinators manually, so we'll
-simulate the structural intent.
+Frege-Russell successor combinator:
+`fregeSucc = λn s. and (not (isNil s)) (n (tail s))`
+Recognizes sets of size `k + 1` given a recognizer `n` for sets of size `k`.
 -/
+def fregeSucc : Comb :=
+  let s := Comb.var "s"
+  let n := Comb.var "n"
+  let body := app (app and (app not (app isNil s))) (app n (app tail s))
+  abstractVar "n" (abstractVar "s" body)
 
--- We use raw combinator constructions directly for the AST footprint
-def mockIsSizeOne : Comb :=
-  app (app S I) (app K UntypedComb.Booleans.fls) -- Mock logic for demonstration
-
+/-- Frege-Russell numeral 1: recognizes singleton sets (`λs. and (not (isNil s)) (isNil (tail s))`). -/
 def Num1 : Comb :=
-  mockIsSizeOne
+  let s := Comb.var "s"
+  let body := app (app and (app not (app isNil s))) (app isNil (app tail s))
+  abstractVar "s" body
+
+/-- Frege-Russell numeral 2: recognizes 2-element sets (`fregeSucc Num1`). -/
+def Num2 : Comb :=
+  app fregeSucc Num1
 
 end UntypedComb.CombLib.FregeRussell

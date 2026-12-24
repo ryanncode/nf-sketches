@@ -96,6 +96,13 @@ def testSCCutHalt : Bool :=
 #eval testReduction (app Num0 nil) tru
 -- Num0 (isNil) applied to (cons a b) should return false
 #eval testReduction (app Num0 (cons (var "a") (var "b"))) fls
+-- Num1 applied to nil -> false, singleton [a] -> true, 2-element [a, b] -> false
+#eval testReduction (app Num1 nil) fls
+#eval testReduction (app Num1 (cons (var "a") nil)) tru
+#eval testReduction (app Num1 (cons (var "a") (cons (var "b") nil))) fls
+-- Num2 (fregeSucc Num1) applied to [a] -> false, [a, b] -> true
+#eval testReduction (app Num2 (cons (var "a") nil)) fls
+#eval testReduction (app Num2 (cons (var "a") (cons (var "b") nil))) tru
 
 -- Cardinal Arithmetic Test
 def testCardinalAdd : Bool :=

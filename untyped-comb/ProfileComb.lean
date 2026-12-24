@@ -53,7 +53,7 @@ def profileComb (k : Nat) : IO Unit := do
   -- Evaluation bounded by MCM K-Iteration Limit
   let fNormal ← timeit "  Lazy Reduce Time: " (do
     let f' ← if (← IO.rand 0 0) == 0 then pure fAcyclic else pure fAcyclic
-    pure (normalize f' 2000 0)
+    pure (normalize f' 2000 50000)
   )
 
   -- Force total evaluation hash
@@ -80,7 +80,7 @@ def profileSaturatedCycle (k : Nat) : IO Unit := do
   let fNormal ← timeit "  Lazy Reduce Time: " (do
     let f' ← if (← IO.rand 0 0) == 0 then pure fAcyclic else pure fAcyclic
     -- The self-referential graph should halt cleanly at the iteration limit
-    pure (normalize f' 5000 0)
+    pure (normalize f' 5000 50000)
   )
 
   let h ← timeit "  AST Hash Check:   " (do
