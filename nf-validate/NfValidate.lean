@@ -281,6 +281,32 @@ structure Constraint where
   directed : Bool := false -- If true, generates only v1 -> v2 (weight diff)
   deriving Repr, DecidableEq, ToJson, FromJson
 
+def lookupBinderScope : List Nat → Nat → Option Nat
+  | [], _ => none
+  | s :: _, 0 => some s
+  | _ :: ss, k + 1 => lookupBinderScope ss k
+
+/--
+Resolves a variable to its canonical defining-binder vertex `(Var, scope)`:
+- Free, closed-constant, and free-`stCan` variables live at global scope `0` so
+  outer parameters share a single stratum across nested quantifiers and comprehensions.
+- Bound variables `Var.bound k` / `Var.stCanBound k i` resolve to the `k`-th enclosing
+  binder's unique `scopeId`, canonicalized at bound index `0` so outer bound variables
+  share one vertex across nested binders while sibling binders remain isolated.
+-/
+def resolveScopedVar (binderScopes : List Nat) : Var → ScopedVar
+  | Var.free s => (Var.free s, 0)
+  | Var.constOcc c i => (Var.constOcc c i, 0)
+  | Var.stCanFree x i => (Var.stCanFree x i, 0)
+  | Var.bound k =>
+      match lookupBinderScope binderScopes k with
+      | some s => (Var.bound 0, s)
+      | none => (Var.bound (k - binderScopes.length), 0)
+  | Var.stCanBound k i =>
+      match lookupBinderScope binderScopes k with
+      | some s => (Var.stCanBound 0 i, s)
+      | none => (Var.stCanBound (k - binderScopes.length) i, 0)
+
 /--
 Canonical pure 1937 Quine constraint extraction across all subformulas (no DNF
 disjunct dropping and zero edge deletion). Edge `u -> v` with weight `w` encodes
@@ -294,36 +320,36 @@ disjunct dropping and zero edge deletion). Edge `u -> v` with weight `w` encodes
 - `app(z,u,v)`   : `v ↔ z (0), v → u (+1)` dir     (`d[z] = d[v], d[u] ≤ d[v] + 1`)
 - `lam(z,x,t)`   : `x ↔ t (0), x → z (+1)` dir     (`d[t] = d[x], d[z] ≤ d[x] + 1`)
 -/
-def extractConstraintsAux (scope : Nat) : Formula → List Constraint
+def extractConstraintsAux (binderScopes : List Nat) : Formula → List Constraint
   | Formula.atom (Atomic.lt x y) =>
-      [{ v1 := (y, scope), v2 := (x, scope), diff := -1, directed := true }]
+      [{ v1 := resolveScopedVar binderScopes y, v2 := resolveScopedVar binderScopes x, diff := -1, directed := true }]
   | Formula.atom (Atomic.eq x y) =>
-      [{ v1 := (x, scope), v2 := (y, scope), diff := 0, directed := false }]
+      [{ v1 := resolveScopedVar binderScopes x, v2 := resolveScopedVar binderScopes y, diff := 0, directed := false }]
   | Formula.atom (Atomic.mem x y) =>
-      [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
+      [{ v1 := resolveScopedVar binderScopes x, v2 := resolveScopedVar binderScopes y, diff := 1, directed := false }]
   | Formula.atom (Atomic.qpair p x y) =>
-      [{ v1 := (p, scope), v2 := (x, scope), diff := 0, directed := false },
-       { v1 := (p, scope), v2 := (y, scope), diff := 0, directed := false }]
+      [{ v1 := resolveScopedVar binderScopes p, v2 := resolveScopedVar binderScopes x, diff := 0, directed := false },
+       { v1 := resolveScopedVar binderScopes p, v2 := resolveScopedVar binderScopes y, diff := 0, directed := false }]
   | Formula.atom (Atomic.qproj1 z p) =>
-      [{ v1 := (z, scope), v2 := (p, scope), diff := 0, directed := false }]
+      [{ v1 := resolveScopedVar binderScopes z, v2 := resolveScopedVar binderScopes p, diff := 0, directed := false }]
   | Formula.atom (Atomic.qproj2 z p) =>
-      [{ v1 := (z, scope), v2 := (p, scope), diff := 0, directed := false }]
+      [{ v1 := resolveScopedVar binderScopes z, v2 := resolveScopedVar binderScopes p, diff := 0, directed := false }]
   | Formula.atom (Atomic.app z u v) =>
-      [{ v1 := (v, scope), v2 := (z, scope), diff := 0, directed := false },
-       { v1 := (v, scope), v2 := (u, scope), diff := 1, directed := true }]
+      [{ v1 := resolveScopedVar binderScopes v, v2 := resolveScopedVar binderScopes z, diff := 0, directed := false },
+       { v1 := resolveScopedVar binderScopes v, v2 := resolveScopedVar binderScopes u, diff := 1, directed := true }]
   | Formula.atom (Atomic.lam z x t) =>
-      [{ v1 := (x, scope), v2 := (t, scope), diff := 0, directed := false },
-       { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
-  | Formula.neg p => extractConstraintsAux scope p
-  | Formula.conj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.disj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.impl p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
-  | Formula.univ n _ p => extractConstraintsAux n p
-  | Formula.exist n _ p => extractConstraintsAux n p
-  | Formula.comp n _ p => extractConstraintsAux n p
+      [{ v1 := resolveScopedVar binderScopes x, v2 := resolveScopedVar binderScopes t, diff := 0, directed := false },
+       { v1 := resolveScopedVar binderScopes x, v2 := resolveScopedVar binderScopes z, diff := 1, directed := true }]
+  | Formula.neg p => extractConstraintsAux binderScopes p
+  | Formula.conj p q => extractConstraintsAux binderScopes p ++ extractConstraintsAux binderScopes q
+  | Formula.disj p q => extractConstraintsAux binderScopes p ++ extractConstraintsAux binderScopes q
+  | Formula.impl p q => extractConstraintsAux binderScopes p ++ extractConstraintsAux binderScopes q
+  | Formula.univ n _ p => extractConstraintsAux (n :: binderScopes) p
+  | Formula.exist n _ p => extractConstraintsAux (n :: binderScopes) p
+  | Formula.comp n _ p => extractConstraintsAux (n :: binderScopes) p
 
 def extractConstraints (f : Formula) : List Constraint :=
-  extractConstraintsAux 0 f
+  extractConstraintsAux [] f
 
 /-- Extracts canonical pure-NF constraints after deterministic `desugarFormula cfg f`. -/
 def extractConstraintsForConfig (cfg : EvalConfig) (f : Formula) : List Constraint :=
@@ -336,34 +362,36 @@ def varNamePlain : Var → String
   | Var.stCanFree x i => s!"{x}#{i}"
   | Var.stCanBound k i => s!"b{k}#{i}"
 
-private def collectDesugarActionsVar (scope : Nat) : Var → List String
-  | Var.constOcc c i => [s!"Closed constant {c} → {c}#{i} at scope {scope} (conservative pure NF)"]
-  | Var.stCanFree x i => [s!"Nominal stCan variable {x} → {x}#{i} at scope {scope}"]
-  | Var.stCanBound k i => [s!"Nominal stCan bound b{k} → b{k}#{i} at scope {scope}"]
+private def collectDesugarActionsVar (binderScopes : List Nat) (v : Var) : List String :=
+  let sv := resolveScopedVar binderScopes v
+  match sv.1 with
+  | Var.constOcc c i => [s!"Closed constant {c} → {c}#{i} at scope {sv.2} (conservative pure NF)"]
+  | Var.stCanFree x i => [s!"Nominal stCan variable {x} → {x}#{i} at scope {sv.2}"]
+  | Var.stCanBound k i => [s!"Nominal stCan bound b{k} → b{k}#{i} at scope {sv.2}"]
   | _ => []
 
-private def collectDesugarActionsAux (scope : Nat) : Formula → List String
-  | Formula.atom (Atomic.lt x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
-  | Formula.atom (Atomic.eq x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
-  | Formula.atom (Atomic.mem x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
+private def collectDesugarActionsAux (binderScopes : List Nat) : Formula → List String
+  | Formula.atom (Atomic.lt x y) => collectDesugarActionsVar binderScopes x ++ collectDesugarActionsVar binderScopes y
+  | Formula.atom (Atomic.eq x y) => collectDesugarActionsVar binderScopes x ++ collectDesugarActionsVar binderScopes y
+  | Formula.atom (Atomic.mem x y) => collectDesugarActionsVar binderScopes x ++ collectDesugarActionsVar binderScopes y
   | Formula.atom (Atomic.qpair p x y) =>
-      collectDesugarActionsVar scope p ++ collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
-  | Formula.atom (Atomic.qproj1 z p) => collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope p
-  | Formula.atom (Atomic.qproj2 z p) => collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope p
+      collectDesugarActionsVar binderScopes p ++ collectDesugarActionsVar binderScopes x ++ collectDesugarActionsVar binderScopes y
+  | Formula.atom (Atomic.qproj1 z p) => collectDesugarActionsVar binderScopes z ++ collectDesugarActionsVar binderScopes p
+  | Formula.atom (Atomic.qproj2 z p) => collectDesugarActionsVar binderScopes z ++ collectDesugarActionsVar binderScopes p
   | Formula.atom (Atomic.app z u v) =>
-      collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope u ++ collectDesugarActionsVar scope v
+      collectDesugarActionsVar binderScopes z ++ collectDesugarActionsVar binderScopes u ++ collectDesugarActionsVar binderScopes v
   | Formula.atom (Atomic.lam z x t) =>
-      collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope t
-  | Formula.neg p => collectDesugarActionsAux scope p
-  | Formula.conj p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
-  | Formula.disj p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
-  | Formula.impl p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
-  | Formula.univ n _ p => collectDesugarActionsAux n p
-  | Formula.exist n _ p => collectDesugarActionsAux n p
-  | Formula.comp n _ p => collectDesugarActionsAux n p
+      collectDesugarActionsVar binderScopes z ++ collectDesugarActionsVar binderScopes x ++ collectDesugarActionsVar binderScopes t
+  | Formula.neg p => collectDesugarActionsAux binderScopes p
+  | Formula.conj p q => collectDesugarActionsAux binderScopes p ++ collectDesugarActionsAux binderScopes q
+  | Formula.disj p q => collectDesugarActionsAux binderScopes p ++ collectDesugarActionsAux binderScopes q
+  | Formula.impl p q => collectDesugarActionsAux binderScopes p ++ collectDesugarActionsAux binderScopes q
+  | Formula.univ n _ p => collectDesugarActionsAux (n :: binderScopes) p
+  | Formula.exist n _ p => collectDesugarActionsAux (n :: binderScopes) p
+  | Formula.comp n _ p => collectDesugarActionsAux (n :: binderScopes) p
 
 def extractDesugarActions (cfg : EvalConfig) (f : Formula) : List String :=
-  collectDesugarActionsAux 0 (desugarFormula cfg f)
+  collectDesugarActionsAux [] (desugarFormula cfg f)
 
 --------------------------------------------------------------------------------
 -- 4. GRAPH REPRESENTATION
@@ -395,25 +423,28 @@ def nub {α : Type} [DecidableEq α] (l : List α) : List α :=
 def getVars (cs : List Constraint) : List ScopedVar :=
   nub (getVarsAux cs)
 
-def getFormulaVarsAux (scope : Nat) : Formula → List ScopedVar
-  | Formula.atom (Atomic.lt x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.eq x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.mem x y) => [(x, scope), (y, scope)]
-  | Formula.atom (Atomic.qpair p x y) => [(p, scope), (x, scope), (y, scope)]
-  | Formula.atom (Atomic.qproj1 z p) => [(z, scope), (p, scope)]
-  | Formula.atom (Atomic.qproj2 z p) => [(z, scope), (p, scope)]
-  | Formula.atom (Atomic.app z u v) => [(z, scope), (u, scope), (v, scope)]
-  | Formula.atom (Atomic.lam z x t) => [(z, scope), (x, scope), (t, scope)]
-  | Formula.neg p => getFormulaVarsAux scope p
-  | Formula.conj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.disj p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.impl p q => getFormulaVarsAux scope p ++ getFormulaVarsAux scope q
-  | Formula.univ n _ p => getFormulaVarsAux n p
-  | Formula.exist n _ p => getFormulaVarsAux n p
-  | Formula.comp n _ p => getFormulaVarsAux n p
+def getFormulaVarsAux (binderScopes : List Nat) : Formula → List ScopedVar
+  | Formula.atom (Atomic.lt x y) => [resolveScopedVar binderScopes x, resolveScopedVar binderScopes y]
+  | Formula.atom (Atomic.eq x y) => [resolveScopedVar binderScopes x, resolveScopedVar binderScopes y]
+  | Formula.atom (Atomic.mem x y) => [resolveScopedVar binderScopes x, resolveScopedVar binderScopes y]
+  | Formula.atom (Atomic.qpair p x y) =>
+      [resolveScopedVar binderScopes p, resolveScopedVar binderScopes x, resolveScopedVar binderScopes y]
+  | Formula.atom (Atomic.qproj1 z p) => [resolveScopedVar binderScopes z, resolveScopedVar binderScopes p]
+  | Formula.atom (Atomic.qproj2 z p) => [resolveScopedVar binderScopes z, resolveScopedVar binderScopes p]
+  | Formula.atom (Atomic.app z u v) =>
+      [resolveScopedVar binderScopes z, resolveScopedVar binderScopes u, resolveScopedVar binderScopes v]
+  | Formula.atom (Atomic.lam z x t) =>
+      [resolveScopedVar binderScopes z, resolveScopedVar binderScopes x, resolveScopedVar binderScopes t]
+  | Formula.neg p => getFormulaVarsAux binderScopes p
+  | Formula.conj p q => getFormulaVarsAux binderScopes p ++ getFormulaVarsAux binderScopes q
+  | Formula.disj p q => getFormulaVarsAux binderScopes p ++ getFormulaVarsAux binderScopes q
+  | Formula.impl p q => getFormulaVarsAux binderScopes p ++ getFormulaVarsAux binderScopes q
+  | Formula.univ n _ p => getFormulaVarsAux (n :: binderScopes) p
+  | Formula.exist n _ p => getFormulaVarsAux (n :: binderScopes) p
+  | Formula.comp n _ p => getFormulaVarsAux (n :: binderScopes) p
 
 def getFormulaVars (f : Formula) : List ScopedVar :=
-  nub (getFormulaVarsAux 0 f)
+  nub (getFormulaVarsAux [] f)
 
 --------------------------------------------------------------------------------
 -- 5. REFERENCE BELLMAN-FORD PRIMITIVES (USED BY INVARIANT & K-BOUND PROOFS)
@@ -848,116 +879,14 @@ def evaluateClause (vars : List ScopedVar) (constraints : List Constraint) :
     solveGeneralGraph vars edges
 
 --------------------------------------------------------------------------------
--- 7. SCOPE-PARTITIONED EVALUATION & CERTIFIED ENTRYPOINTS
+-- 7. PARTITIONED EVALUATION & CERTIFIED ENTRYPOINTS
 --------------------------------------------------------------------------------
 
-def extractScopeConstraints (targetScope : Nat) (currentScope : Nat) :
-    Formula → List Constraint
-  | Formula.atom (Atomic.lt x y) =>
-      if currentScope == targetScope then [{ v1 := (y, currentScope), v2 := (x, currentScope), diff := -1, directed := true }] else []
-  | Formula.atom (Atomic.eq x y) =>
-      if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 0, directed := false }] else []
-  | Formula.atom (Atomic.mem x y) =>
-      if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 1, directed := false }] else []
-  | Formula.atom (Atomic.qpair p x y) =>
-      if currentScope == targetScope then
-        [{ v1 := (p, currentScope), v2 := (x, currentScope), diff := 0, directed := false },
-         { v1 := (p, currentScope), v2 := (y, currentScope), diff := 0, directed := false }]
-      else []
-  | Formula.atom (Atomic.qproj1 z p) =>
-      if currentScope == targetScope then [{ v1 := (z, currentScope), v2 := (p, currentScope), diff := 0, directed := false }] else []
-  | Formula.atom (Atomic.qproj2 z p) =>
-      if currentScope == targetScope then [{ v1 := (z, currentScope), v2 := (p, currentScope), diff := 0, directed := false }] else []
-  | Formula.atom (Atomic.app z u v) =>
-      if currentScope == targetScope then
-        [{ v1 := (v, currentScope), v2 := (z, currentScope), diff := 0, directed := false },
-         { v1 := (v, currentScope), v2 := (u, currentScope), diff := 1, directed := true }]
-      else []
-  | Formula.atom (Atomic.lam z x t) =>
-      if currentScope == targetScope then
-        [{ v1 := (x, currentScope), v2 := (t, currentScope), diff := 0, directed := false },
-         { v1 := (x, currentScope), v2 := (z, currentScope), diff := 1, directed := true }]
-      else []
-  | Formula.neg p => extractScopeConstraints targetScope currentScope p
-  | Formula.conj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.disj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.impl p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
-  | Formula.univ n _ p => extractScopeConstraints targetScope n p
-  | Formula.exist n _ p => extractScopeConstraints targetScope n p
-  | Formula.comp n _ p => extractScopeConstraints targetScope n p
-
-def extractScopeVars (targetScope : Nat) (currentScope : Nat) : Formula → List ScopedVar
-  | Formula.atom (Atomic.lt x y) => if currentScope == targetScope then [(x, currentScope), (y, currentScope)] else []
-  | Formula.atom (Atomic.eq x y) => if currentScope == targetScope then [(x, currentScope), (y, currentScope)] else []
-  | Formula.atom (Atomic.mem x y) => if currentScope == targetScope then [(x, currentScope), (y, currentScope)] else []
-  | Formula.atom (Atomic.qpair p x y) => if currentScope == targetScope then [(p, currentScope), (x, currentScope), (y, currentScope)] else []
-  | Formula.atom (Atomic.qproj1 z p) => if currentScope == targetScope then [(z, currentScope), (p, currentScope)] else []
-  | Formula.atom (Atomic.qproj2 z p) => if currentScope == targetScope then [(z, currentScope), (p, currentScope)] else []
-  | Formula.atom (Atomic.app z u v) => if currentScope == targetScope then [(z, currentScope), (u, currentScope), (v, currentScope)] else []
-  | Formula.atom (Atomic.lam z x t) => if currentScope == targetScope then [(z, currentScope), (x, currentScope), (t, currentScope)] else []
-  | Formula.neg p => extractScopeVars targetScope currentScope p
-  | Formula.conj p q => extractScopeVars targetScope currentScope p ++ extractScopeVars targetScope currentScope q
-  | Formula.disj p q => extractScopeVars targetScope currentScope p ++ extractScopeVars targetScope currentScope q
-  | Formula.impl p q => extractScopeVars targetScope currentScope p ++ extractScopeVars targetScope currentScope q
-  | Formula.univ n _ p => extractScopeVars targetScope n p
-  | Formula.exist n _ p => extractScopeVars targetScope n p
-  | Formula.comp n _ p => extractScopeVars targetScope n p
-
-theorem filter_constraints_eq_extractScope (f : Formula) (scope targetScope : Nat) :
-  (extractConstraintsAux scope f).filter (fun c => c.v1.2 == targetScope) = extractScopeConstraints targetScope scope f := by
-  induction f generalizing scope
-  case atom a =>
-    cases a <;>
-    (by_cases h : scope = targetScope <;> simp [extractConstraintsAux, extractScopeConstraints, h])
-  case neg p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    exact ih scope
-  case conj p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
-    rw [ih1, ih2]
-  case disj p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
-    rw [ih1, ih2]
-  case impl p q ih1 ih2 =>
-    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
-    rw [ih1, ih2]
-  case univ n x p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    exact ih n
-  case exist n x p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    exact ih n
-  case comp n x p ih =>
-    simp [extractConstraintsAux, extractScopeConstraints]
-    exact ih n
-
-theorem filter_vars_eq_extractScope (f : Formula) (scope targetScope : Nat) :
-  (getFormulaVarsAux scope f).filter (fun v => v.2 == targetScope) = extractScopeVars targetScope scope f := by
-  induction f generalizing scope
-  case atom a =>
-    cases a <;>
-    (by_cases h : scope = targetScope <;> simp [getFormulaVarsAux, extractScopeVars, h])
-  case neg p ih =>
-    simp [getFormulaVarsAux, extractScopeVars]
-    rw [ih]
-  case conj p q ih1 ih2 =>
-    simp [getFormulaVarsAux, extractScopeVars, List.filter_append]
-    rw [ih1, ih2]
-  case disj p q ih1 ih2 =>
-    simp [getFormulaVarsAux, extractScopeVars, List.filter_append]
-    rw [ih1, ih2]
-  case impl p q ih1 ih2 =>
-    simp [getFormulaVarsAux, extractScopeVars, List.filter_append]
-    rw [ih1, ih2]
-  case univ n x p ih =>
-    simp [getFormulaVarsAux, extractScopeVars]
-    rw [ih]
-  case exist n x p ih =>
-    simp [getFormulaVarsAux, extractScopeVars]
-    rw [ih]
-  case comp n x p ih =>
-    simp [getFormulaVarsAux, extractScopeVars]
-    rw [ih]
+def groupWitnessByScope (dist : List (ScopedVar × Int)) : StratificationWitness :=
+  let scopes := nub (dist.map (fun ⟨⟨_, s⟩, _⟩ => s))
+  scopes.map fun s =>
+    let entries := (dist.filter (fun ⟨⟨_, sv⟩, _⟩ => sv == s)).map (fun ⟨⟨v, _⟩, w⟩ => (v, w))
+    (s, entries)
 
 def evalScopes (vars : List ScopedVar) (constraints : List Constraint) (ss : List Nat)
     (accWitness : StratificationWitness) : StratificationResult :=
@@ -973,8 +902,14 @@ def evalScopes (vars : List ScopedVar) (constraints : List Constraint) (ss : Lis
     | Except.error (cycle, edges) => StratificationResult.failure cycle edges
 
 def evaluateClausePartitioned (vars : List ScopedVar) (constraints : List Constraint) : StratificationResult :=
-  let scopes := nub (vars.map (fun v => v.2))
-  evalScopes vars constraints scopes []
+  let allIntraScope := constraints.all (fun c => c.v1.2 == c.v2.2)
+  if allIntraScope then
+    let scopes := nub (vars.map (fun v => v.2))
+    evalScopes vars constraints scopes []
+  else
+    match evaluateClause vars constraints with
+    | Except.ok dist => StratificationResult.success (groupWitnessByScope dist)
+    | Except.error (cycle, edges) => StratificationResult.failure cycle edges
 
 --------------------------------------------------------------------------------
 -- 7.1 TOTAL CONSTRUCTIVE BELLMAN-FORD FALLBACK (CLOSES `StratCert` COMPLETELY)

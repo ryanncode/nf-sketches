@@ -64,25 +64,25 @@ theorem raw_V_in_V_unstratified :
 --------------------------------------------------------------------------------
 
 /-- Any pure Quine stratification witness shifts cleanly by an arbitrary integer offset `δ`. -/
-theorem isStratifiedAux_shift (s : Nat) (f : Formula) (ctx : ScopedVar → Int) (δ : Int)
-    (h : IsStratifiedAux s f ctx) :
-    IsStratifiedAux s f (fun sv => ctx sv + δ) := by
+theorem isStratifiedAux_shift (bs : List Nat) (f : Formula) (ctx : ScopedVar → Int) (δ : Int)
+    (h : IsStratifiedAux bs f ctx) :
+    IsStratifiedAux bs f (fun sv => ctx sv + δ) := by
   induction h with
-  | lt s x y ctx h => exact IsStratifiedAux.lt s x y _ (by omega)
-  | eq s x y ctx h => exact IsStratifiedAux.eq s x y _ (by omega)
-  | mem s x y ctx h => exact IsStratifiedAux.mem s x y _ (by omega)
-  | qpair s p x y ctx h1 h2 => exact IsStratifiedAux.qpair s p x y _ (by omega) (by omega)
-  | qproj1 s z p ctx h => exact IsStratifiedAux.qproj1 s z p _ (by omega)
-  | qproj2 s z p ctx h => exact IsStratifiedAux.qproj2 s z p _ (by omega)
-  | app s z u v ctx h1 h2 => exact IsStratifiedAux.app s z u v _ (by omega) (by omega)
-  | lam s z x t ctx h1 h2 => exact IsStratifiedAux.lam s z x t _ (by omega) (by omega)
-  | neg s p ctx _ ih => exact IsStratifiedAux.neg s p _ ih
-  | conj s p q ctx _ _ ihp ihq => exact IsStratifiedAux.conj s p q _ ihp ihq
-  | disj s p q ctx _ _ ihp ihq => exact IsStratifiedAux.disj s p q _ ihp ihq
-  | impl s p q ctx _ _ ihp ihq => exact IsStratifiedAux.impl s p q _ ihp ihq
-  | univ s n name p ctx _ ih => exact IsStratifiedAux.univ s n name p _ ih
-  | exist s n name p ctx _ ih => exact IsStratifiedAux.exist s n name p _ ih
-  | comp s n name p ctx _ ih => exact IsStratifiedAux.comp s n name p _ ih
+  | lt bs x y ctx h => exact IsStratifiedAux.lt bs x y _ (by omega)
+  | eq bs x y ctx h => exact IsStratifiedAux.eq bs x y _ (by omega)
+  | mem bs x y ctx h => exact IsStratifiedAux.mem bs x y _ (by omega)
+  | qpair bs p x y ctx h1 h2 => exact IsStratifiedAux.qpair bs p x y _ (by omega) (by omega)
+  | qproj1 bs z p ctx h => exact IsStratifiedAux.qproj1 bs z p _ (by omega)
+  | qproj2 bs z p ctx h => exact IsStratifiedAux.qproj2 bs z p _ (by omega)
+  | app bs z u v ctx h1 h2 => exact IsStratifiedAux.app bs z u v _ (by omega) (by omega)
+  | lam bs z x t ctx h1 h2 => exact IsStratifiedAux.lam bs z x t _ (by omega) (by omega)
+  | neg bs p ctx _ ih => exact IsStratifiedAux.neg bs p _ ih
+  | conj bs p q ctx _ _ ihp ihq => exact IsStratifiedAux.conj bs p q _ ihp ihq
+  | disj bs p q ctx _ _ ihp ihq => exact IsStratifiedAux.disj bs p q _ ihp ihq
+  | impl bs p q ctx _ _ ihp ihq => exact IsStratifiedAux.impl bs p q _ ihp ihq
+  | univ bs n name p ctx _ ih => exact IsStratifiedAux.univ bs n name p _ ih
+  | exist bs n name p ctx _ ih => exact IsStratifiedAux.exist bs n name p _ ih
+  | comp bs n name p ctx _ ih => exact IsStratifiedAux.comp bs n name p _ ih
 
 --------------------------------------------------------------------------------
 -- 3. EXPLICIT DEFINING PREDICATES FOR VERIFIED BASE-NF CLOSED CONSTANTS
@@ -98,21 +98,21 @@ def defUniversalAt (u z : Var) : Formula :=
 def defEmptyAt (u z : Var) : Formula :=
   Formula.neg (Formula.mem z u)
 
-theorem defUniversalAt_stratified (s : Nat) (u z : Var) (ctx : ScopedVar → Int)
-    (h : ctx (u, s) = ctx (z, s) + 1) :
-    IsStratifiedAux s (defUniversalAt u z) ctx := by
-  exact IsStratifiedAux.conj s _ _ ctx
-    (IsStratifiedAux.impl s _ _ ctx
-      (IsStratifiedAux.mem s z u ctx h)
-      (IsStratifiedAux.eq s z z ctx rfl))
-    (IsStratifiedAux.impl s _ _ ctx
-      (IsStratifiedAux.eq s z z ctx rfl)
-      (IsStratifiedAux.mem s z u ctx h))
+theorem defUniversalAt_stratified (bs : List Nat) (u z : Var) (ctx : ScopedVar → Int)
+    (h : ctx (resolveScopedVar bs u) = ctx (resolveScopedVar bs z) + 1) :
+    IsStratifiedAux bs (defUniversalAt u z) ctx := by
+  exact IsStratifiedAux.conj bs _ _ ctx
+    (IsStratifiedAux.impl bs _ _ ctx
+      (IsStratifiedAux.mem bs z u ctx h)
+      (IsStratifiedAux.eq bs z z ctx rfl))
+    (IsStratifiedAux.impl bs _ _ ctx
+      (IsStratifiedAux.eq bs z z ctx rfl)
+      (IsStratifiedAux.mem bs z u ctx h))
 
-theorem defEmptyAt_stratified (s : Nat) (u z : Var) (ctx : ScopedVar → Int)
-    (h : ctx (u, s) = ctx (z, s) + 1) :
-    IsStratifiedAux s (defEmptyAt u z) ctx := by
-  exact IsStratifiedAux.neg s _ ctx (IsStratifiedAux.mem s z u ctx h)
+theorem defEmptyAt_stratified (bs : List Nat) (u z : Var) (ctx : ScopedVar → Int)
+    (h : ctx (resolveScopedVar bs u) = ctx (resolveScopedVar bs z) + 1) :
+    IsStratifiedAux bs (defEmptyAt u z) ctx := by
+  exact IsStratifiedAux.neg bs _ ctx (IsStratifiedAux.mem bs z u ctx h)
 
 private def defForClosedConst (c : String) (occ : Nat) : Formula :=
   if decide (c = "V") then
@@ -223,16 +223,20 @@ private def isNoDefzVar : Var → Prop
   | Var.constOcc c _ => decide (c = "__defz_V") = false ∧ decide (c = "__defz_Empty") = false
   | _ => True
 
-private theorem patchWitness_eq_of_noDefz (σ : ScopedVar → Int) (v : Var) (s : Nat)
+private theorem patchWitness_eq_of_noDefz (σ : ScopedVar → Int) (bs : List Nat) (v : Var)
     (hv : isNoDefzVar v) :
-    patchWitness σ (v, s) = σ (v, s) := by
+    patchWitness σ (resolveScopedVar bs v) = σ (resolveScopedVar bs v) := by
   cases v with
   | free _ => rfl
-  | bound _ => rfl
+  | bound k =>
+      dsimp only [resolveScopedVar]
+      cases lookupBinderScope bs k <;> rfl
   | stCanFree _ _ => rfl
-  | stCanBound _ _ => rfl
+  | stCanBound k i =>
+      dsimp only [resolveScopedVar]
+      cases lookupBinderScope bs k <;> rfl
   | constOcc c i =>
-      dsimp only [patchWitness]
+      dsimp only [resolveScopedVar, patchWitness]
       rw [hv.1, hv.2]
       rfl
 
@@ -268,9 +272,9 @@ private theorem expandVarDefault_spec (occ : Nat) (v : Var) (hv : isRawVar v) :
   | stCanFree _ _ => exact False.elim hv
   | stCanBound _ _ => exact False.elim hv
 
-private theorem wrapClosedDefs_unstrat (s : Nat) (defs : List (String × Nat)) (body : Formula)
-    (σ : ScopedVar → Int) (h : IsStratifiedAux s (wrapClosedDefs defs body) σ) :
-    IsStratifiedAux s body σ := by
+private theorem wrapClosedDefs_unstrat (bs : List Nat) (defs : List (String × Nat)) (body : Formula)
+    (σ : ScopedVar → Int) (h : IsStratifiedAux bs (wrapClosedDefs defs body) σ) :
+    IsStratifiedAux bs body σ := by
   induction defs with
   | nil => exact h
   | cons d ds ih =>
@@ -279,11 +283,11 @@ private theorem wrapClosedDefs_unstrat (s : Nat) (defs : List (String × Nat)) (
       cases h with
       | conj _ _ _ _ _ h_rest => exact ih h_rest
 
-private theorem wrapClosedDefs_strat (s : Nat) (defs : List (String × Nat)) (body : Formula)
+private theorem wrapClosedDefs_strat (bs : List Nat) (defs : List (String × Nat)) (body : Formula)
     (σ : ScopedVar → Int)
     (h_defs : ∀ pair ∈ defs, pair.1 = "V" ∨ pair.1 = "Empty")
-    (h_body : IsStratifiedAux s body (patchWitness σ)) :
-    IsStratifiedAux s (wrapClosedDefs defs body) (patchWitness σ) := by
+    (h_body : IsStratifiedAux bs body (patchWitness σ)) :
+    IsStratifiedAux bs (wrapClosedDefs defs body) (patchWitness σ) := by
   induction defs with
   | nil => exact h_body
   | cons d ds ih =>
@@ -293,7 +297,7 @@ private theorem wrapClosedDefs_strat (s : Nat) (defs : List (String × Nat)) (bo
       have hd := h_defs (c, i) (List.Mem.head _)
       have hds : ∀ pair ∈ ds, pair.1 = "V" ∨ pair.1 = "Empty" :=
         fun pair hp => h_defs pair (List.Mem.tail _ hp)
-      apply IsStratifiedAux.conj s _ _ (patchWitness σ)
+      apply IsStratifiedAux.conj bs _ _ (patchWitness σ)
       · rcases hd with hcV | hcE
         · subst hcV
           unfold defForClosedConst
@@ -301,9 +305,9 @@ private theorem wrapClosedDefs_strat (s : Nat) (defs : List (String × Nat)) (bo
           rw [hdec]
           simp only [↓reduceIte]
           apply defUniversalAt_stratified
-          have h1 : patchWitness σ (Var.constOcc "V" i, s) = σ (Var.constOcc "V" i, s) :=
-            patchWitness_eq_of_noDefz σ (Var.constOcc "V" i) s ⟨rfl, rfl⟩
-          have h2 : patchWitness σ (Var.constOcc "__defz_V" i, s) = σ (Var.constOcc "V" i, s) - 1 := rfl
+          have h1 : patchWitness σ (resolveScopedVar bs (Var.constOcc "V" i)) = σ (Var.constOcc "V" i, 0) :=
+            patchWitness_eq_of_noDefz σ bs (Var.constOcc "V" i) ⟨rfl, rfl⟩
+          have h2 : patchWitness σ (resolveScopedVar bs (Var.constOcc "__defz_V" i)) = σ (Var.constOcc "V" i, 0) - 1 := rfl
           rw [h1, h2]
           omega
         · subst hcE
@@ -312,14 +316,14 @@ private theorem wrapClosedDefs_strat (s : Nat) (defs : List (String × Nat)) (bo
           rw [hne]
           simp only [Bool.false_eq_true, ↓reduceIte]
           apply defEmptyAt_stratified
-          have h1 : patchWitness σ (Var.constOcc "Empty" i, s) = σ (Var.constOcc "Empty" i, s) :=
-            patchWitness_eq_of_noDefz σ (Var.constOcc "Empty" i) s ⟨rfl, rfl⟩
-          have h2 : patchWitness σ (Var.constOcc "__defz_Empty" i, s) = σ (Var.constOcc "Empty" i, s) - 1 := rfl
+          have h1 : patchWitness σ (resolveScopedVar bs (Var.constOcc "Empty" i)) = σ (Var.constOcc "Empty" i, 0) :=
+            patchWitness_eq_of_noDefz σ bs (Var.constOcc "Empty" i) ⟨rfl, rfl⟩
+          have h2 : patchWitness σ (resolveScopedVar bs (Var.constOcc "__defz_Empty" i)) = σ (Var.constOcc "Empty" i, 0) - 1 := rfl
           rw [h1, h2]
           omega
       · exact ih hds
 
-private theorem isStratifiedAux_atom_patch (s : Nat) (a : Atomic) (σ : ScopedVar → Int)
+private theorem isStratifiedAux_atom_patch (bs : List Nat) (a : Atomic) (σ : ScopedVar → Int)
     (h_no : match a with
       | Atomic.lt x y => isNoDefzVar x ∧ isNoDefzVar y
       | Atomic.eq x y => isNoDefzVar x ∧ isNoDefzVar y
@@ -329,50 +333,50 @@ private theorem isStratifiedAux_atom_patch (s : Nat) (a : Atomic) (σ : ScopedVa
       | Atomic.qproj2 z p => isNoDefzVar z ∧ isNoDefzVar p
       | Atomic.app z u v => isNoDefzVar z ∧ isNoDefzVar u ∧ isNoDefzVar v
       | Atomic.lam z x t => isNoDefzVar z ∧ isNoDefzVar x ∧ isNoDefzVar t)
-    (h : IsStratifiedAux s (Formula.atom a) σ) :
-    IsStratifiedAux s (Formula.atom a) (patchWitness σ) := by
+    (h : IsStratifiedAux bs (Formula.atom a) σ) :
+    IsStratifiedAux bs (Formula.atom a) (patchWitness σ) := by
   cases a with
   | lt x y =>
       cases h with | lt _ _ _ _ h1 =>
-      exact IsStratifiedAux.lt s x y _ (by rw [patchWitness_eq_of_noDefz σ x s h_no.1, patchWitness_eq_of_noDefz σ y s h_no.2]; exact h1)
+      exact IsStratifiedAux.lt bs x y _ (by rw [patchWitness_eq_of_noDefz σ bs x h_no.1, patchWitness_eq_of_noDefz σ bs y h_no.2]; exact h1)
   | eq x y =>
       cases h with | eq _ _ _ _ h1 =>
-      exact IsStratifiedAux.eq s x y _ (by rw [patchWitness_eq_of_noDefz σ x s h_no.1, patchWitness_eq_of_noDefz σ y s h_no.2]; exact h1)
+      exact IsStratifiedAux.eq bs x y _ (by rw [patchWitness_eq_of_noDefz σ bs x h_no.1, patchWitness_eq_of_noDefz σ bs y h_no.2]; exact h1)
   | mem x y =>
       cases h with | mem _ _ _ _ h1 =>
-      exact IsStratifiedAux.mem s x y _ (by rw [patchWitness_eq_of_noDefz σ x s h_no.1, patchWitness_eq_of_noDefz σ y s h_no.2]; exact h1)
+      exact IsStratifiedAux.mem bs x y _ (by rw [patchWitness_eq_of_noDefz σ bs x h_no.1, patchWitness_eq_of_noDefz σ bs y h_no.2]; exact h1)
   | qpair p x y =>
       cases h with | qpair _ _ _ _ _ h1 h2 =>
-      exact IsStratifiedAux.qpair s p x y _
-        (by rw [patchWitness_eq_of_noDefz σ p s h_no.1, patchWitness_eq_of_noDefz σ x s h_no.2.1]; exact h1)
-        (by rw [patchWitness_eq_of_noDefz σ p s h_no.1, patchWitness_eq_of_noDefz σ y s h_no.2.2]; exact h2)
+      exact IsStratifiedAux.qpair bs p x y _
+        (by rw [patchWitness_eq_of_noDefz σ bs p h_no.1, patchWitness_eq_of_noDefz σ bs x h_no.2.1]; exact h1)
+        (by rw [patchWitness_eq_of_noDefz σ bs p h_no.1, patchWitness_eq_of_noDefz σ bs y h_no.2.2]; exact h2)
   | qproj1 z p =>
       cases h with | qproj1 _ _ _ _ h1 =>
-      exact IsStratifiedAux.qproj1 s z p _ (by rw [patchWitness_eq_of_noDefz σ z s h_no.1, patchWitness_eq_of_noDefz σ p s h_no.2]; exact h1)
+      exact IsStratifiedAux.qproj1 bs z p _ (by rw [patchWitness_eq_of_noDefz σ bs z h_no.1, patchWitness_eq_of_noDefz σ bs p h_no.2]; exact h1)
   | qproj2 z p =>
       cases h with | qproj2 _ _ _ _ h1 =>
-      exact IsStratifiedAux.qproj2 s z p _ (by rw [patchWitness_eq_of_noDefz σ z s h_no.1, patchWitness_eq_of_noDefz σ p s h_no.2]; exact h1)
+      exact IsStratifiedAux.qproj2 bs z p _ (by rw [patchWitness_eq_of_noDefz σ bs z h_no.1, patchWitness_eq_of_noDefz σ bs p h_no.2]; exact h1)
   | app z u v =>
       cases h with | app _ _ _ _ _ h1 h2 =>
-      exact IsStratifiedAux.app s z u v _
-        (by rw [patchWitness_eq_of_noDefz σ z s h_no.1, patchWitness_eq_of_noDefz σ v s h_no.2.2]; exact h1)
-        (by rw [patchWitness_eq_of_noDefz σ u s h_no.2.1, patchWitness_eq_of_noDefz σ v s h_no.2.2]; exact h2)
+      exact IsStratifiedAux.app bs z u v _
+        (by rw [patchWitness_eq_of_noDefz σ bs z h_no.1, patchWitness_eq_of_noDefz σ bs v h_no.2.2]; exact h1)
+        (by rw [patchWitness_eq_of_noDefz σ bs u h_no.2.1, patchWitness_eq_of_noDefz σ bs v h_no.2.2]; exact h2)
   | lam z x t =>
       cases h with | lam _ _ _ _ _ h1 h2 =>
-      exact IsStratifiedAux.lam s z x t _
-        (by rw [patchWitness_eq_of_noDefz σ t s h_no.2.2, patchWitness_eq_of_noDefz σ x s h_no.2.1]; exact h1)
-        (by rw [patchWitness_eq_of_noDefz σ z s h_no.1, patchWitness_eq_of_noDefz σ x s h_no.2.1]; exact h2)
+      exact IsStratifiedAux.lam bs z x t _
+        (by rw [patchWitness_eq_of_noDefz σ bs t h_no.2.2, patchWitness_eq_of_noDefz σ bs x h_no.2.1]; exact h1)
+        (by rw [patchWitness_eq_of_noDefz σ bs z h_no.1, patchWitness_eq_of_noDefz σ bs x h_no.2.1]; exact h2)
 
 private theorem mem_append_or {α : Type} {l1 l2 : List α} {x : α} (h : x ∈ l1 ++ l2) :
     x ∈ l1 ∨ x ∈ l2 :=
   List.mem_append.mp h
 
-private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRawAtomic a) :
+private theorem expandAtomicDefault_equiv (bs : List Nat) (occ : Nat) (a : Atomic) (ha : isRawAtomic a) :
     (expandAtomicDefault occ a).2 = (desugarAtomic EvalConfig.default [] [] occ a).2 ∧
-    (∀ σ, IsStratifiedAux s (Formula.atom (desugarAtomic EvalConfig.default [] [] occ a).1) σ →
-          IsStratifiedAux s (expandAtomicDefault occ a).1 (patchWitness σ)) ∧
-    (∀ σ, IsStratifiedAux s (expandAtomicDefault occ a).1 σ →
-          IsStratifiedAux s (Formula.atom (desugarAtomic EvalConfig.default [] [] occ a).1) σ) := by
+    (∀ σ, IsStratifiedAux bs (Formula.atom (desugarAtomic EvalConfig.default [] [] occ a).1) σ →
+          IsStratifiedAux bs (expandAtomicDefault occ a).1 (patchWitness σ)) ∧
+    (∀ σ, IsStratifiedAux bs (expandAtomicDefault occ a).1 σ →
+          IsStratifiedAux bs (Formula.atom (desugarAtomic EvalConfig.default [] [] occ a).1) σ) := by
   cases a with
   | lt x y =>
       have hx := expandVarDefault_spec occ x ha.1
@@ -386,10 +390,10 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, hd1, hd2]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dx ++ dy) _ σ
+        apply wrapClosedDefs_strat bs (dx ++ dy) _ σ
         · intro p hp; rcases mem_append_or hp with h | h; exact hdx p h; exact hdy p h
-        · exact isStratifiedAux_atom_patch s (Atomic.lt x' y') σ ⟨hnox, hnoy⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dx ++ dy) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.lt x' y') σ ⟨hnox, hnoy⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dx ++ dy) _ σ hst
   | eq x y =>
       have hx := expandVarDefault_spec occ x ha.1
       rcases h1 : expandVarDefault occ x with ⟨x', dx, o1⟩
@@ -402,10 +406,10 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, hd1, hd2]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dx ++ dy) _ σ
+        apply wrapClosedDefs_strat bs (dx ++ dy) _ σ
         · intro p hp; rcases mem_append_or hp with h | h; exact hdx p h; exact hdy p h
-        · exact isStratifiedAux_atom_patch s (Atomic.eq x' y') σ ⟨hnox, hnoy⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dx ++ dy) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.eq x' y') σ ⟨hnox, hnoy⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dx ++ dy) _ σ hst
   | mem x y =>
       have hx := expandVarDefault_spec occ x ha.1
       rcases h1 : expandVarDefault occ x with ⟨x', dx, o1⟩
@@ -418,10 +422,10 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, hd1, hd2]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dx ++ dy) _ σ
+        apply wrapClosedDefs_strat bs (dx ++ dy) _ σ
         · intro p hp; rcases mem_append_or hp with h | h; exact hdx p h; exact hdy p h
-        · exact isStratifiedAux_atom_patch s (Atomic.mem x' y') σ ⟨hnox, hnoy⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dx ++ dy) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.mem x' y') σ ⟨hnox, hnoy⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dx ++ dy) _ σ hst
   | qpair p x y =>
       have hp := expandVarDefault_spec occ p ha.1
       rcases h1 : expandVarDefault occ p with ⟨p', dp, o1⟩
@@ -438,15 +442,15 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, h3, hd1, hd2, hd3]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dp ++ dx ++ dy) _ σ
+        apply wrapClosedDefs_strat bs (dp ++ dx ++ dy) _ σ
         · intro q hq
           rcases mem_append_or hq with h12 | h3'
           · rcases mem_append_or h12 with h1' | h2'
             · exact hdp q h1'
             · exact hdx q h2'
           · exact hdy q h3'
-        · exact isStratifiedAux_atom_patch s (Atomic.qpair p' x' y') σ ⟨hnop, hnox, hnoy⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dp ++ dx ++ dy) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.qpair p' x' y') σ ⟨hnop, hnox, hnoy⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dp ++ dx ++ dy) _ σ hst
   | qproj1 z p =>
       have hz := expandVarDefault_spec occ z ha.1
       rcases h1 : expandVarDefault occ z with ⟨z', dz, o1⟩
@@ -459,10 +463,10 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, hd1, hd2]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dz ++ dp) _ σ
+        apply wrapClosedDefs_strat bs (dz ++ dp) _ σ
         · intro q hq; rcases mem_append_or hq with h | h; exact hdz q h; exact hdp q h
-        · exact isStratifiedAux_atom_patch s (Atomic.qproj1 z' p') σ ⟨hnoz, hnop⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dz ++ dp) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.qproj1 z' p') σ ⟨hnoz, hnop⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dz ++ dp) _ σ hst
   | qproj2 z p =>
       have hz := expandVarDefault_spec occ z ha.1
       rcases h1 : expandVarDefault occ z with ⟨z', dz, o1⟩
@@ -475,10 +479,10 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, hd1, hd2]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dz ++ dp) _ σ
+        apply wrapClosedDefs_strat bs (dz ++ dp) _ σ
         · intro q hq; rcases mem_append_or hq with h | h; exact hdz q h; exact hdp q h
-        · exact isStratifiedAux_atom_patch s (Atomic.qproj2 z' p') σ ⟨hnoz, hnop⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dz ++ dp) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.qproj2 z' p') σ ⟨hnoz, hnop⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dz ++ dp) _ σ hst
   | app z u v =>
       have hz := expandVarDefault_spec occ z ha.1
       rcases h1 : expandVarDefault occ z with ⟨z', dz, o1⟩
@@ -495,15 +499,15 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, h3, hd1, hd2, hd3]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dz ++ du ++ dv) _ σ
+        apply wrapClosedDefs_strat bs (dz ++ du ++ dv) _ σ
         · intro q hq
           rcases mem_append_or hq with h12 | h3'
           · rcases mem_append_or h12 with h1' | h2'
             · exact hdz q h1'
             · exact hdu q h2'
           · exact hdv q h3'
-        · exact isStratifiedAux_atom_patch s (Atomic.app z' u' v') σ ⟨hnoz, hnou, hnov⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dz ++ du ++ dv) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.app z' u' v') σ ⟨hnoz, hnou, hnov⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dz ++ du ++ dv) _ σ hst
   | lam z x t =>
       have hz := expandVarDefault_spec occ z ha.1
       rcases h1 : expandVarDefault occ z with ⟨z', dz, o1⟩
@@ -520,15 +524,15 @@ private theorem expandAtomicDefault_equiv (s occ : Nat) (a : Atomic) (ha : isRaw
       simp only [expandAtomicDefault, desugarAtomic, h1, h2, h3, hd1, hd2, hd3]
       refine ⟨trivial, ?_, ?_⟩
       · intro σ hst
-        apply wrapClosedDefs_strat s (dz ++ dx ++ dt) _ σ
+        apply wrapClosedDefs_strat bs (dz ++ dx ++ dt) _ σ
         · intro q hq
           rcases mem_append_or hq with h12 | h3'
           · rcases mem_append_or h12 with h1' | h2'
             · exact hdz q h1'
             · exact hdx q h2'
           · exact hdt q h3'
-        · exact isStratifiedAux_atom_patch s (Atomic.lam z' x' t') σ ⟨hnoz, hnox, hnot⟩ hst
-      · intro σ hst; exact wrapClosedDefs_unstrat s (dz ++ dx ++ dt) _ σ hst
+        · exact isStratifiedAux_atom_patch bs (Atomic.lam z' x' t') σ ⟨hnoz, hnox, hnot⟩ hst
+      · intro σ hst; exact wrapClosedDefs_unstrat bs (dz ++ dx ++ dt) _ σ hst
 
 private theorem collectPositiveStCanGuards_default (f : Formula) :
     collectPositiveStCanGuards EvalConfig.default.stCanDomains f = ([], []) := by
@@ -543,71 +547,71 @@ private theorem collectPositiveStCanGuards_default (f : Formula) :
       rfl
   | _ => rfl
 
-private theorem expandClosedConstsAux_equiv (s occ : Nat) (f : Formula) (hf : IsRawFormula f) :
+private theorem expandClosedConstsAux_equiv (bs : List Nat) (occ : Nat) (f : Formula) (hf : IsRawFormula f) :
     (expandClosedConstsAux occ f).2 = (desugarFormulaAux EvalConfig.default [] [] occ f).2 ∧
-    (∀ σ, IsStratifiedAux s (desugarFormulaAux EvalConfig.default [] [] occ f).1 σ →
-          IsStratifiedAux s (expandClosedConstsAux occ f).1 (patchWitness σ)) ∧
-    (∀ σ, IsStratifiedAux s (expandClosedConstsAux occ f).1 σ →
-          IsStratifiedAux s (desugarFormulaAux EvalConfig.default [] [] occ f).1 σ) := by
-  induction f generalizing s occ with
+    (∀ σ, IsStratifiedAux bs (desugarFormulaAux EvalConfig.default [] [] occ f).1 σ →
+          IsStratifiedAux bs (expandClosedConstsAux occ f).1 (patchWitness σ)) ∧
+    (∀ σ, IsStratifiedAux bs (expandClosedConstsAux occ f).1 σ →
+          IsStratifiedAux bs (desugarFormulaAux EvalConfig.default [] [] occ f).1 σ) := by
+  induction f generalizing bs occ with
   | atom a =>
-      simpa [expandClosedConstsAux, desugarFormulaAux] using expandAtomicDefault_equiv s occ a hf
+      simpa [expandClosedConstsAux, desugarFormulaAux] using expandAtomicDefault_equiv bs occ a hf
   | neg p ih =>
-      rcases ih s occ hf with ⟨ho, hfwd, hbwd⟩
+      rcases ih bs occ hf with ⟨ho, hfwd, hbwd⟩
       refine ⟨ho, ?_, ?_⟩
-      · intro σ h; cases h with | neg _ _ _ hp => exact IsStratifiedAux.neg s _ _ (hfwd σ hp)
-      · intro σ h; cases h with | neg _ _ _ hp => exact IsStratifiedAux.neg s _ _ (hbwd σ hp)
+      · intro σ h; cases h with | neg _ _ _ hp => exact IsStratifiedAux.neg bs _ _ (hfwd σ hp)
+      · intro σ h; cases h with | neg _ _ _ hp => exact IsStratifiedAux.neg bs _ _ (hbwd σ hp)
   | conj p q ihp ihq =>
-      rcases ihp s occ hf.1 with ⟨hop, hfp, hbp⟩
+      rcases ihp bs occ hf.1 with ⟨hop, hfp, hbp⟩
       have h_gp := collectPositiveStCanGuards_default p
       have h_gq := collectPositiveStCanGuards_default q
-      rcases ihq s (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
+      rcases ihq bs (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
       simp only [expandClosedConstsAux, desugarFormulaAux, h_gp, h_gq, List.append_nil]
       rw [← hop]
       refine ⟨hoq, ?_, ?_⟩
       · intro σ h; cases h with | conj _ _ _ _ hp hq =>
-        exact IsStratifiedAux.conj s _ _ _ (hfp σ hp) (hfq σ hq)
+        exact IsStratifiedAux.conj bs _ _ _ (hfp σ hp) (hfq σ hq)
       · intro σ h; cases h with | conj _ _ _ _ hp hq =>
-        exact IsStratifiedAux.conj s _ _ _ (hbp σ hp) (hbq σ hq)
+        exact IsStratifiedAux.conj bs _ _ _ (hbp σ hp) (hbq σ hq)
   | disj p q ihp ihq =>
-      rcases ihp s occ hf.1 with ⟨hop, hfp, hbp⟩
-      rcases ihq s (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
+      rcases ihp bs occ hf.1 with ⟨hop, hfp, hbp⟩
+      rcases ihq bs (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
       simp only [expandClosedConstsAux, desugarFormulaAux]
       rw [← hop]
       refine ⟨hoq, ?_, ?_⟩
       · intro σ h; cases h with | disj _ _ _ _ hp hq =>
-        exact IsStratifiedAux.disj s _ _ _ (hfp σ hp) (hfq σ hq)
+        exact IsStratifiedAux.disj bs _ _ _ (hfp σ hp) (hfq σ hq)
       · intro σ h; cases h with | disj _ _ _ _ hp hq =>
-        exact IsStratifiedAux.disj s _ _ _ (hbp σ hp) (hbq σ hq)
+        exact IsStratifiedAux.disj bs _ _ _ (hbp σ hp) (hbq σ hq)
   | impl p q ihp ihq =>
-      rcases ihp s occ hf.1 with ⟨hop, hfp, hbp⟩
+      rcases ihp bs occ hf.1 with ⟨hop, hfp, hbp⟩
       have h_gp := collectPositiveStCanGuards_default p
-      rcases ihq s (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
+      rcases ihq bs (expandClosedConstsAux occ p).2 hf.2 with ⟨hoq, hfq, hbq⟩
       simp only [expandClosedConstsAux, desugarFormulaAux, h_gp, List.append_nil]
       rw [← hop]
       refine ⟨hoq, ?_, ?_⟩
       · intro σ h; cases h with | impl _ _ _ _ hp hq =>
-        exact IsStratifiedAux.impl s _ _ _ (hfp σ hp) (hfq σ hq)
+        exact IsStratifiedAux.impl bs _ _ _ (hfp σ hp) (hfq σ hq)
       · intro σ h; cases h with | impl _ _ _ _ hp hq =>
-        exact IsStratifiedAux.impl s _ _ _ (hbp σ hp) (hbq σ hq)
+        exact IsStratifiedAux.impl bs _ _ _ (hbp σ hp) (hbq σ hq)
   | univ n name p ih =>
-      rcases ih n occ hf with ⟨ho, hfwd, hbwd⟩
+      rcases ih (n :: bs) occ hf with ⟨ho, hfwd, hbwd⟩
       simp only [expandClosedConstsAux, desugarFormulaAux, shiftNatList]
       refine ⟨ho, ?_, ?_⟩
-      · intro σ h; cases h with | univ _ _ _ _ _ hp => exact IsStratifiedAux.univ s n name _ _ (hfwd σ hp)
-      · intro σ h; cases h with | univ _ _ _ _ _ hp => exact IsStratifiedAux.univ s n name _ _ (hbwd σ hp)
+      · intro σ h; cases h with | univ _ _ _ _ _ hp => exact IsStratifiedAux.univ bs n name _ _ (hfwd σ hp)
+      · intro σ h; cases h with | univ _ _ _ _ _ hp => exact IsStratifiedAux.univ bs n name _ _ (hbwd σ hp)
   | exist n name p ih =>
-      rcases ih n occ hf with ⟨ho, hfwd, hbwd⟩
+      rcases ih (n :: bs) occ hf with ⟨ho, hfwd, hbwd⟩
       simp only [expandClosedConstsAux, desugarFormulaAux, shiftNatList]
       refine ⟨ho, ?_, ?_⟩
-      · intro σ h; cases h with | exist _ _ _ _ _ hp => exact IsStratifiedAux.exist s n name _ _ (hfwd σ hp)
-      · intro σ h; cases h with | exist _ _ _ _ _ hp => exact IsStratifiedAux.exist s n name _ _ (hbwd σ hp)
+      · intro σ h; cases h with | exist _ _ _ _ _ hp => exact IsStratifiedAux.exist bs n name _ _ (hfwd σ hp)
+      · intro σ h; cases h with | exist _ _ _ _ _ hp => exact IsStratifiedAux.exist bs n name _ _ (hbwd σ hp)
   | comp n name p ih =>
-      rcases ih n occ hf with ⟨ho, hfwd, hbwd⟩
+      rcases ih (n :: bs) occ hf with ⟨ho, hfwd, hbwd⟩
       simp only [expandClosedConstsAux, desugarFormulaAux, shiftNatList]
       refine ⟨ho, ?_, ?_⟩
-      · intro σ h; cases h with | comp _ _ _ _ _ hp => exact IsStratifiedAux.comp s n name _ _ (hfwd σ hp)
-      · intro σ h; cases h with | comp _ _ _ _ _ hp => exact IsStratifiedAux.comp s n name _ _ (hbwd σ hp)
+      · intro σ h; cases h with | comp _ _ _ _ _ hp => exact IsStratifiedAux.comp bs n name _ _ (hfwd σ hp)
+      · intro σ h; cases h with | comp _ _ _ _ _ hp => exact IsStratifiedAux.comp bs n name _ _ (hbwd σ hp)
 
 /--
 **CLOSED-CONSTANT CONSERVATIVITY THEOREM (Pure 1937 Quine NF):**
@@ -619,7 +623,7 @@ Pepis/Quine expansion `expandClosedConstsExplicit f` is strictly stratified unde
 theorem closedConstants_conservative (f : Formula) (hf : IsRawFormula f) :
     (∃ σ, IsStratifiedUnderConfig EvalConfig.default f σ) ↔
     (∃ σ', IsStratified (expandClosedConstsExplicit f) σ') := by
-  rcases expandClosedConstsAux_equiv 0 0 f hf with ⟨_, hfwd, hbwd⟩
+  rcases expandClosedConstsAux_equiv [] 0 f hf with ⟨_, hfwd, hbwd⟩
   constructor
   · rintro ⟨σ, hσ⟩
     exact ⟨patchWitness σ, hfwd σ hσ⟩

@@ -342,7 +342,9 @@ partial def parseBraceTerm : ParseM ParsedTerm := do
     expectTok Token.rbrace "to close set comprehension"
     leaveDepth
     let witness ← freshSynth "__comp"
-    let compNode ← allocNode (Formula.comp scopeId var body)
+    let compMem ← allocNode (Formula.atom (Atomic.mem (Var.bound 0) witness))
+    let linkedBody ← allocNode (Formula.conj compMem body)
+    let compNode ← allocNode (Formula.comp scopeId var linkedBody)
     return { var := witness, guard := some compNode }
   else
     let setVar ← freshSynth "__set"

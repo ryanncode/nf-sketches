@@ -308,6 +308,32 @@ def main : IO Unit := do
       IO.println "[FAIL] sc_cut V was accepted!"
       allOk := false
 
+  -- Defining-binder scoping & comprehension term link regression suite
+  let parsedChecks : List (String × EvalConfig × String × Bool) := [
+    ("Comprehension Quine Atom {x | x = y} = y Rejected", EvalConfig.default, "{x | x = y} = y", false),
+    ("Disguised Self-Membership y in {x | y in x} Rejected", EvalConfig.default, "y in {x | y in x}", false),
+    ("Free Vars Across Quantifier x in y /\\ (forall z . y in x) Rejected", EvalConfig.default, "x in y /\\ (forall z . y in x)", false),
+    ("Outer Bound Var Across Nested Binder Rejected", EvalConfig.default, "forall x . (x in y /\\ exists z . y in x)", false),
+    ("Nested Quine-Atom Comprehension {x | x = {y | y = x}} Rejected", EvalConfig.default, "{x | x = {y | y = x}}", false),
+    ("Nested Singleton Membership {x | x in {y | y = x}} Accepted", EvalConfig.default, "{x | x in {y | y = x}}", true),
+    ("Sibling Binders Independent (forall x . x in y) /\\ (forall x . y in x) Accepted", EvalConfig.default, "(forall x . x in y) /\\ (forall x . y in x)", true),
+    ("Comprehension Identity {x | x in V} = V Raw-Stratified (Strict)", EvalConfig.strict, "{x | x in V} = V", true),
+    ("Comprehension Membership {x | x in V} in V Accepted (Pure NF)", EvalConfig.default, "{x | x in V} in V", true),
+    ("Comprehension Membership {x | x in V} in V Rejected (Strict)", EvalConfig.strict, "{x | x in V} in V", false)
+  ]
+  for (name, cfg, src, expect) in parsedChecks do
+    match ParseStrat.Parser.parseFormulaChecked src [] with
+    | Except.error err =>
+        IO.println s!"[FAIL] {name}: parse error {err}"
+        allOk := false
+    | Except.ok f =>
+        let ok := isSuccess (evaluateFormulaWithConfig cfg f) == expect
+        if ok then
+          IO.println s!"[PASS] {name}"
+        else
+          IO.println s!"[FAIL] {name}: expected {expect}"
+          allOk := false
+
   if !allOk then
     throw (IO.userError "TEST SUITE FAILED!")
   else

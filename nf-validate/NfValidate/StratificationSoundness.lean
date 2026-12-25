@@ -16,41 +16,53 @@ with zero edge-deletion hacks. Closed-constant desugaring conservativity over pu
 1937 Quine NF is proved in `NfValidate.ClosedConstantConservativity`.
 -/
 
-/-- Pure 1937 Quine weak stratification (raw syntax: zero desugaring, zero edge deletion). -/
-inductive IsStratifiedAux : Nat → Formula → (ScopedVar → Int) → Prop where
-  | lt (s : Nat) (x y : Var) (ctx : ScopedVar → Int)
-      (h : ctx (x, s) ≤ ctx (y, s) - 1) : IsStratifiedAux s (Formula.atom (Atomic.lt x y)) ctx
-  | eq (s : Nat) (x y : Var) (ctx : ScopedVar → Int)
-      (h : ctx (x, s) = ctx (y, s)) : IsStratifiedAux s (Formula.atom (Atomic.eq x y)) ctx
-  | mem (s : Nat) (x y : Var) (ctx : ScopedVar → Int)
-      (h : ctx (y, s) = ctx (x, s) + 1) : IsStratifiedAux s (Formula.atom (Atomic.mem x y)) ctx
-  | qpair (s : Nat) (p x y : Var) (ctx : ScopedVar → Int)
-      (h1 : ctx (p, s) = ctx (x, s)) (h2 : ctx (p, s) = ctx (y, s)) : IsStratifiedAux s (Formula.atom (Atomic.qpair p x y)) ctx
-  | qproj1 (s : Nat) (z p : Var) (ctx : ScopedVar → Int)
-      (h : ctx (z, s) = ctx (p, s)) : IsStratifiedAux s (Formula.atom (Atomic.qproj1 z p)) ctx
-  | qproj2 (s : Nat) (z p : Var) (ctx : ScopedVar → Int)
-      (h : ctx (z, s) = ctx (p, s)) : IsStratifiedAux s (Formula.atom (Atomic.qproj2 z p)) ctx
-  | app (s : Nat) (z u v : Var) (ctx : ScopedVar → Int)
-      (h1 : ctx (z, s) = ctx (v, s)) (h2 : ctx (u, s) ≤ ctx (v, s) + 1) : IsStratifiedAux s (Formula.atom (Atomic.app z u v)) ctx
-  | lam (s : Nat) (z x t : Var) (ctx : ScopedVar → Int)
-      (h1 : ctx (t, s) = ctx (x, s)) (h2 : ctx (z, s) ≤ ctx (x, s) + 1) : IsStratifiedAux s (Formula.atom (Atomic.lam z x t)) ctx
-  | neg (s : Nat) (f : Formula) (ctx : ScopedVar → Int)
-      (h : IsStratifiedAux s f ctx) : IsStratifiedAux s (Formula.neg f) ctx
-  | conj (s : Nat) (f g : Formula) (ctx : ScopedVar → Int)
-      (hf : IsStratifiedAux s f ctx) (hg : IsStratifiedAux s g ctx) : IsStratifiedAux s (Formula.conj f g) ctx
-  | disj (s : Nat) (f g : Formula) (ctx : ScopedVar → Int)
-      (hf : IsStratifiedAux s f ctx) (hg : IsStratifiedAux s g ctx) : IsStratifiedAux s (Formula.disj f g) ctx
-  | impl (s : Nat) (f g : Formula) (ctx : ScopedVar → Int)
-      (hf : IsStratifiedAux s f ctx) (hg : IsStratifiedAux s g ctx) : IsStratifiedAux s (Formula.impl f g) ctx
-  | univ (s n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
-      (h : IsStratifiedAux n f ctx) : IsStratifiedAux s (Formula.univ n name f) ctx
-  | exist (s n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
-      (h : IsStratifiedAux n f ctx) : IsStratifiedAux s (Formula.exist n name f) ctx
-  | comp (s n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
-      (h : IsStratifiedAux n f ctx) : IsStratifiedAux s (Formula.comp n name f) ctx
+/-- Pure 1937 Quine weak stratification (raw syntax: zero desugaring, zero edge deletion),
+    resolving free variables globally and bound variables to their defining binder scope. -/
+inductive IsStratifiedAux : List Nat → Formula → (ScopedVar → Int) → Prop where
+  | lt (bs : List Nat) (x y : Var) (ctx : ScopedVar → Int)
+      (h : ctx (resolveScopedVar bs x) ≤ ctx (resolveScopedVar bs y) - 1) :
+      IsStratifiedAux bs (Formula.atom (Atomic.lt x y)) ctx
+  | eq (bs : List Nat) (x y : Var) (ctx : ScopedVar → Int)
+      (h : ctx (resolveScopedVar bs x) = ctx (resolveScopedVar bs y)) :
+      IsStratifiedAux bs (Formula.atom (Atomic.eq x y)) ctx
+  | mem (bs : List Nat) (x y : Var) (ctx : ScopedVar → Int)
+      (h : ctx (resolveScopedVar bs y) = ctx (resolveScopedVar bs x) + 1) :
+      IsStratifiedAux bs (Formula.atom (Atomic.mem x y)) ctx
+  | qpair (bs : List Nat) (p x y : Var) (ctx : ScopedVar → Int)
+      (h1 : ctx (resolveScopedVar bs p) = ctx (resolveScopedVar bs x))
+      (h2 : ctx (resolveScopedVar bs p) = ctx (resolveScopedVar bs y)) :
+      IsStratifiedAux bs (Formula.atom (Atomic.qpair p x y)) ctx
+  | qproj1 (bs : List Nat) (z p : Var) (ctx : ScopedVar → Int)
+      (h : ctx (resolveScopedVar bs z) = ctx (resolveScopedVar bs p)) :
+      IsStratifiedAux bs (Formula.atom (Atomic.qproj1 z p)) ctx
+  | qproj2 (bs : List Nat) (z p : Var) (ctx : ScopedVar → Int)
+      (h : ctx (resolveScopedVar bs z) = ctx (resolveScopedVar bs p)) :
+      IsStratifiedAux bs (Formula.atom (Atomic.qproj2 z p)) ctx
+  | app (bs : List Nat) (z u v : Var) (ctx : ScopedVar → Int)
+      (h1 : ctx (resolveScopedVar bs z) = ctx (resolveScopedVar bs v))
+      (h2 : ctx (resolveScopedVar bs u) ≤ ctx (resolveScopedVar bs v) + 1) :
+      IsStratifiedAux bs (Formula.atom (Atomic.app z u v)) ctx
+  | lam (bs : List Nat) (z x t : Var) (ctx : ScopedVar → Int)
+      (h1 : ctx (resolveScopedVar bs t) = ctx (resolveScopedVar bs x))
+      (h2 : ctx (resolveScopedVar bs z) ≤ ctx (resolveScopedVar bs x) + 1) :
+      IsStratifiedAux bs (Formula.atom (Atomic.lam z x t)) ctx
+  | neg (bs : List Nat) (f : Formula) (ctx : ScopedVar → Int)
+      (h : IsStratifiedAux bs f ctx) : IsStratifiedAux bs (Formula.neg f) ctx
+  | conj (bs : List Nat) (f g : Formula) (ctx : ScopedVar → Int)
+      (hf : IsStratifiedAux bs f ctx) (hg : IsStratifiedAux bs g ctx) : IsStratifiedAux bs (Formula.conj f g) ctx
+  | disj (bs : List Nat) (f g : Formula) (ctx : ScopedVar → Int)
+      (hf : IsStratifiedAux bs f ctx) (hg : IsStratifiedAux bs g ctx) : IsStratifiedAux bs (Formula.disj f g) ctx
+  | impl (bs : List Nat) (f g : Formula) (ctx : ScopedVar → Int)
+      (hf : IsStratifiedAux bs f ctx) (hg : IsStratifiedAux bs g ctx) : IsStratifiedAux bs (Formula.impl f g) ctx
+  | univ (bs : List Nat) (n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
+      (h : IsStratifiedAux (n :: bs) f ctx) : IsStratifiedAux bs (Formula.univ n name f) ctx
+  | exist (bs : List Nat) (n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
+      (h : IsStratifiedAux (n :: bs) f ctx) : IsStratifiedAux bs (Formula.exist n name f) ctx
+  | comp (bs : List Nat) (n : Nat) (name : String) (f : Formula) (ctx : ScopedVar → Int)
+      (h : IsStratifiedAux (n :: bs) f ctx) : IsStratifiedAux bs (Formula.comp n name f) ctx
 
 def IsStratified (f : Formula) (ctx : ScopedVar → Int) : Prop :=
-  IsStratifiedAux 0 f ctx
+  IsStratifiedAux [] f ctx
 
 /-- Stratification of `f` after deterministic closed-constant / stCan occurrence desugaring under `cfg`. -/
 def IsStratifiedUnderConfig (cfg : EvalConfig) (f : Formula) (ctx : ScopedVar → Int) : Prop :=
@@ -144,107 +156,126 @@ theorem satisfies_append_iff {d : ScopedVar → Int} {E1 E2 : List Edge} :
     · exact h2 e h
 
 /-- Graph satisfiability implies pure syntactic weak stratification. -/
-theorem stratified_of_satisfies (s : Nat) (f : Formula) (ctx : ScopedVar → Int)
-    (h_sat : SatisfiesGraph ctx (buildEdges (extractConstraintsAux s f))) :
-    IsStratifiedAux s f ctx := by
-  induction f generalizing s with
+theorem stratified_of_satisfies (bs : List Nat) (f : Formula) (ctx : ScopedVar → Int)
+    (h_sat : SatisfiesGraph ctx (buildEdges (extractConstraintsAux bs f))) :
+    IsStratifiedAux bs f ctx := by
+  induction f generalizing bs with
   | atom a =>
     cases a with
     | lt x y =>
-      have h1 := h_sat { src := (y, s), dst := (x, s), weight := -1 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs y, dst := resolveScopedVar bs x, weight := -1 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1; dsimp at h1
-      exact IsStratifiedAux.lt s x y ctx (by omega)
+      exact IsStratifiedAux.lt bs x y ctx (by omega)
     | eq x y =>
-      have h1 := h_sat { src := (x, s), dst := (y, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (y, s), dst := (x, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs x, dst := resolveScopedVar bs y, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs y, dst := resolveScopedVar bs x, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2; dsimp at h1 h2
-      exact IsStratifiedAux.eq s x y ctx (by omega)
+      exact IsStratifiedAux.eq bs x y ctx (by omega)
     | mem x y =>
-      have h1 := h_sat { src := (x, s), dst := (y, s), weight := 1 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (y, s), dst := (x, s), weight := -1 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs x, dst := resolveScopedVar bs y, weight := 1 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs y, dst := resolveScopedVar bs x, weight := -1 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2; dsimp at h1 h2
-      exact IsStratifiedAux.mem s x y ctx (by omega)
+      exact IsStratifiedAux.mem bs x y ctx (by omega)
     | qpair p x y =>
-      have h1 := h_sat { src := (p, s), dst := (x, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (x, s), dst := (p, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h3 := h_sat { src := (p, s), dst := (y, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h4 := h_sat { src := (y, s), dst := (p, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs p, dst := resolveScopedVar bs x, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs x, dst := resolveScopedVar bs p, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h3 := h_sat { src := resolveScopedVar bs p, dst := resolveScopedVar bs y, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h4 := h_sat { src := resolveScopedVar bs y, dst := resolveScopedVar bs p, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2 h3 h4; dsimp at h1 h2 h3 h4
-      exact IsStratifiedAux.qpair s p x y ctx (by omega) (by omega)
+      exact IsStratifiedAux.qpair bs p x y ctx (by omega) (by omega)
     | qproj1 z p =>
-      have h1 := h_sat { src := (z, s), dst := (p, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (p, s), dst := (z, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs z, dst := resolveScopedVar bs p, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs p, dst := resolveScopedVar bs z, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2; dsimp at h1 h2
-      exact IsStratifiedAux.qproj1 s z p ctx (by omega)
+      exact IsStratifiedAux.qproj1 bs z p ctx (by omega)
     | qproj2 z p =>
-      have h1 := h_sat { src := (z, s), dst := (p, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (p, s), dst := (z, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs z, dst := resolveScopedVar bs p, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs p, dst := resolveScopedVar bs z, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2; dsimp at h1 h2
-      exact IsStratifiedAux.qproj2 s z p ctx (by omega)
+      exact IsStratifiedAux.qproj2 bs z p ctx (by omega)
     | app z u v =>
-      have h1 := h_sat { src := (v, s), dst := (z, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (z, s), dst := (v, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h3 := h_sat { src := (v, s), dst := (u, s), weight := 1 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs v, dst := resolveScopedVar bs z, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs z, dst := resolveScopedVar bs v, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h3 := h_sat { src := resolveScopedVar bs v, dst := resolveScopedVar bs u, weight := 1 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2 h3; dsimp at h1 h2 h3
-      exact IsStratifiedAux.app s z u v ctx (by omega) (by omega)
+      exact IsStratifiedAux.app bs z u v ctx (by omega) (by omega)
     | lam z x t =>
-      have h1 := h_sat { src := (x, s), dst := (t, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h2 := h_sat { src := (t, s), dst := (x, s), weight := 0 } (by simp [extractConstraintsAux, buildEdges])
-      have h3 := h_sat { src := (x, s), dst := (z, s), weight := 1 } (by simp [extractConstraintsAux, buildEdges])
+      have h1 := h_sat { src := resolveScopedVar bs x, dst := resolveScopedVar bs t, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h2 := h_sat { src := resolveScopedVar bs t, dst := resolveScopedVar bs x, weight := 0 }
+        (by simp [extractConstraintsAux, buildEdges])
+      have h3 := h_sat { src := resolveScopedVar bs x, dst := resolveScopedVar bs z, weight := 1 }
+        (by simp [extractConstraintsAux, buildEdges])
       unfold SatisfiesEdge at h1 h2 h3; dsimp at h1 h2 h3
-      exact IsStratifiedAux.lam s z x t ctx (by omega) (by omega)
+      exact IsStratifiedAux.lam bs z x t ctx (by omega) (by omega)
   | neg p ih =>
-    exact IsStratifiedAux.neg s p ctx (ih s h_sat)
+    exact IsStratifiedAux.neg bs p ctx (ih bs h_sat)
   | conj p q ihp ihq =>
     simp only [extractConstraintsAux, buildEdges_append, satisfies_append_iff] at h_sat
-    exact IsStratifiedAux.conj s p q ctx (ihp s h_sat.1) (ihq s h_sat.2)
+    exact IsStratifiedAux.conj bs p q ctx (ihp bs h_sat.1) (ihq bs h_sat.2)
   | disj p q ihp ihq =>
     simp only [extractConstraintsAux, buildEdges_append, satisfies_append_iff] at h_sat
-    exact IsStratifiedAux.disj s p q ctx (ihp s h_sat.1) (ihq s h_sat.2)
+    exact IsStratifiedAux.disj bs p q ctx (ihp bs h_sat.1) (ihq bs h_sat.2)
   | impl p q ihp ihq =>
     simp only [extractConstraintsAux, buildEdges_append, satisfies_append_iff] at h_sat
-    exact IsStratifiedAux.impl s p q ctx (ihp s h_sat.1) (ihq s h_sat.2)
+    exact IsStratifiedAux.impl bs p q ctx (ihp bs h_sat.1) (ihq bs h_sat.2)
   | univ n name p ih =>
-    exact IsStratifiedAux.univ s n name p ctx (ih n h_sat)
+    exact IsStratifiedAux.univ bs n name p ctx (ih (n :: bs) h_sat)
   | exist n name p ih =>
-    exact IsStratifiedAux.exist s n name p ctx (ih n h_sat)
+    exact IsStratifiedAux.exist bs n name p ctx (ih (n :: bs) h_sat)
   | comp n name p ih =>
-    exact IsStratifiedAux.comp s n name p ctx (ih n h_sat)
+    exact IsStratifiedAux.comp bs n name p ctx (ih (n :: bs) h_sat)
 
 /-- Converse (for completeness): pure syntactic weak stratification implies graph satisfiability. -/
-theorem satisfies_of_stratified (s : Nat) (f : Formula) (ctx : ScopedVar → Int)
-    (h_strat : IsStratifiedAux s f ctx) :
-    SatisfiesGraph ctx (buildEdges (extractConstraintsAux s f)) := by
+theorem satisfies_of_stratified (bs : List Nat) (f : Formula) (ctx : ScopedVar → Int)
+    (h_strat : IsStratifiedAux bs f ctx) :
+    SatisfiesGraph ctx (buildEdges (extractConstraintsAux bs f)) := by
   induction h_strat with
-  | lt s x y ctx h =>
+  | lt bs x y ctx h =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     subst he; unfold SatisfiesEdge; dsimp; omega
-  | eq s x y ctx h =>
+  | eq bs x y ctx h =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | mem s x y ctx h =>
+  | mem bs x y ctx h =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | qpair s p x y ctx h1 h2 =>
+  | qpair bs p x y ctx h1 h2 =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl | rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | qproj1 s z p ctx h =>
+  | qproj1 bs z p ctx h =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | qproj2 s z p ctx h =>
+  | qproj2 bs z p ctx h =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | app s z u v ctx h1 h2 =>
+  | app bs z u v ctx h1 h2 =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
-  | lam s z x t ctx h1 h2 =>
+  | lam bs z x t ctx h1 h2 =>
     intro e he
     simp [extractConstraintsAux, buildEdges] at he
     rcases he with rfl | rfl | rfl <;> (unfold SatisfiesEdge; dsimp; omega)
@@ -334,16 +365,16 @@ theorem certified_stratification_sound (cfg : EvalConfig) (f : Formula) (w : Str
       · next h_ver =>
           injection h with hw
           subst hw
-          exact stratified_of_satisfies 0 (desugarFormula cfg f) (lookupWitness w')
+          exact stratified_of_satisfies [] (desugarFormula cfg f) (lookupWitness w')
             (verifyWitness_sound w' _ h_ver)
-      · exact stratified_of_satisfies 0 (desugarFormula cfg f) (lookupWitness w)
+      · exact stratified_of_satisfies [] (desugarFormula cfg f) (lookupWitness w)
           (verifyWitness_sound w _ (NfValidate.TotalCertification.solveBellmanFordFallback_valid _ w h))
   | failure c cyc =>
       rw [h_eval] at h
       dsimp at h
       split at h
       · contradiction
-      · exact stratified_of_satisfies 0 (desugarFormula cfg f) (lookupWitness w)
+      · exact stratified_of_satisfies [] (desugarFormula cfg f) (lookupWitness w)
           (verifyWitness_sound w _ (NfValidate.TotalCertification.solveBellmanFordFallback_valid _ w h))
 
 /--
@@ -376,7 +407,7 @@ theorem certified_stratification_complete (cfg : EvalConfig) (f : Formula) (cyc 
         rcases verifyNegativeCycle_sound cyc _ h_ver with ⟨nc⟩
         rintro ⟨ctx, h_strat⟩
         exact no_valid_context_for_negative_cycle nc ctx
-          (satisfies_of_stratified 0 (desugarFormula cfg f) ctx h_strat)
+          (satisfies_of_stratified [] (desugarFormula cfg f) ctx h_strat)
   | failure c cyc' =>
       rw [h_eval] at h
       dsimp at h
@@ -387,12 +418,12 @@ theorem certified_stratification_complete (cfg : EvalConfig) (f : Formula) (cyc 
           rcases verifyNegativeCycle_sound cyc' _ h_ver with ⟨nc⟩
           rintro ⟨ctx, h_strat⟩
           exact no_valid_context_for_negative_cycle nc ctx
-            (satisfies_of_stratified 0 (desugarFormula cfg f) ctx h_strat)
+            (satisfies_of_stratified [] (desugarFormula cfg f) ctx h_strat)
       · have h_ver := NfValidate.TotalCertification.solveBellmanFordFallback_invalid _ cyc h
         rcases verifyNegativeCycle_sound cyc _ h_ver with ⟨nc⟩
         rintro ⟨ctx, h_strat⟩
         exact no_valid_context_for_negative_cycle nc ctx
-          (satisfies_of_stratified 0 (desugarFormula cfg f) ctx h_strat)
+          (satisfies_of_stratified [] (desugarFormula cfg f) ctx h_strat)
 
 /-- **MASTER STRICT COMPLETENESS THEOREM (Raw Pure 1937 Quine NF).** -/
 theorem certified_strict_complete (f : Formula) (cyc : List Edge)
