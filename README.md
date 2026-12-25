@@ -20,7 +20,7 @@ Structural certainty requires mathematical rigor. This repository serves as the 
 
 When Monist evaluates a formula, it exports a standard SMT-LIB v2 witness carrying both the difference constraints and the originating formula metadata. NF Sketches independently re-parses the formula to confirm constraint parity, solves the graph on its own, and certifies both Rust's and Lean's results against total checkers backed by machine-checked soundness and completeness proofs.
 
-**The Core Motivation:** Traditional set theories and type systems (ZFC, Homotopy Type Theory, Coq, Lean) avoid self-referential paradoxes through infinite hierarchical towers of universes (`U0 : U1 : U2 ...`). **NF Sketches** explores a flat alternative based on **Syntactic Monism**: shifting consistency enforcement onto topological stratification constraints over difference-constraint graphs. By default, declared Strongly Cantorian constants such as the Universal Set ($V \in V$) evaluate cleanly outside comprehensions while comprehension interiors (`{x | ...}`) and undeclared self-membership remain strictly stratified—and a strict pure-NF mode disables bedrock exemptions altogether.
+**The Core Motivation:** Traditional set theories and type systems (ZFC, Homotopy Type Theory, Coq, Lean) avoid self-referential paradoxes through infinite hierarchical towers of universes (`U0 : U1 : U2 ...`). **NF Sketches** explores a flat alternative based on **Syntactic Monism**: shifting consistency enforcement onto topological stratification constraints over difference-constraint graphs. By default, pure 1937 Quine NF evaluates closed definable constants such as the Universal Set ($V \in V$) and `Empty` conservatively via occurrence-polymorphic desugaring (preserving every membership edge, backed by a zero-Mathlib conservativity theorem), while `--eval-strict` checks raw syntax and `--eval-counting` enables genuinely Strongly Cantorian domains (`N` under Rosser's Axiom of Counting) while rejecting `V` per Specker's theorem.
 
 ---
 
@@ -57,9 +57,12 @@ Evaluate formulas directly from the command line or open the interactive REPL:
 ```bash
 cd parse-strat
 
-# Universal Set V ∈ V passes under default SC-Bedrock, fails under strict pure NF
+# Universal Set V ∈ V passes conservatively in Pure NF, fails under raw syntax (--eval-strict)
 lake exe parse-strat --eval "V in V"
 lake exe parse-strat --eval-strict "V in V"
+
+# Unstratified induction over N passes under opt-in Axiom of Counting (--eval-counting)
+lake exe parse-strat --eval-counting "{n | n in N /\ n in A /\ {n} in B /\ A = B}"
 
 # Russell's Paradox triggers an Extensionality Collision
 lake exe parse-strat --eval "{x | ~(x in x)} in {x | ~(x in x)}"
@@ -76,7 +79,7 @@ The repository separates formal stratification proofs, interactive theorem provi
 
 ### 1. `nf-validate`: Core Stratification Library & Formal Proofs
 
-Reduces weak stratification of first-order NF formulas to weighted difference-constraint graphs solved via a three-stage pipeline: a linear-time equality BFS solver, iterative Tarjan zero-weight SCC contraction with Kahn DAG shortest paths, and a total constructive Bellman-Ford fallback (`TotalCertification.lean`) that eliminates any uncertified branch. Every positive witness and negative-weight cycle is checked by zero-axiom executable verifiers backed by machine-checked soundness, completeness, and constructive finite-list pigeonhole proofs. A build-time audit gate (`NfValidate.PrintAxioms`) checks 36 core declarations, confirming that the executable checkers use zero axioms, the core certification proofs use zero `Classical.choice`, and every audited contract lives flat in `Type 0`/`Prop` with no `sorry`, `native_decide`, or universe polymorphism.
+Reduces weak stratification of first-order NF formulas to weighted difference-constraint graphs solved via a three-stage pipeline: a linear-time equality BFS solver, iterative Tarjan zero-weight SCC contraction with Kahn DAG shortest paths, and a total constructive Bellman-Ford fallback (`TotalCertification.lean`) that eliminates any uncertified branch. Every positive witness and negative-weight cycle is checked by zero-axiom executable verifiers backed by machine-checked soundness, completeness, constructive finite-list pigeonhole, and closed-constant conservativity (`ClosedConstantConservativity.lean`) proofs. A build-time audit gate (`NfValidate.PrintAxioms`) checks 47 core declarations, confirming that the executable checkers and desugarer use zero axioms, the core certification and conservativity proofs use zero `Classical.choice`, and every audited contract lives flat in `Type 0`/`Prop` with no `sorry`, `native_decide`, or universe polymorphism.
 
 ### 2. `parse-strat`: Interactive Theorem Prover & SMT-LIB Auditor
 

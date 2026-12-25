@@ -135,7 +135,7 @@ structure SmtInfo where
   status : Option String := none
   collisionTrace : Option String := none
   successDepths : Option String := none
-  scActions : Option String := none
+  desugarActions : Option String := none
   rustWitness : Option (List (String × Int)) := none
   rustCycle : Option (List (String × String × Int)) := none
   deriving Repr
@@ -184,6 +184,22 @@ private def parseVarMapEntries : List SExpr → Except String (List (String × S
       let sc ← parseNatAtom scopeExpr
       let tl ← parseVarMapEntries rest
       return (sym, (Var.bound idx, sc)) :: tl
+  | SExpr.list [SExpr.atom sym, SExpr.atom "const-occ", SExpr.str name, occExpr, scopeExpr] :: rest => do
+      let occ ← parseNatAtom occExpr
+      let sc ← parseNatAtom scopeExpr
+      let tl ← parseVarMapEntries rest
+      return (sym, (Var.constOcc name occ, sc)) :: tl
+  | SExpr.list [SExpr.atom sym, SExpr.atom "stcan-free", SExpr.str name, occExpr, scopeExpr] :: rest => do
+      let occ ← parseNatAtom occExpr
+      let sc ← parseNatAtom scopeExpr
+      let tl ← parseVarMapEntries rest
+      return (sym, (Var.stCanFree name occ, sc)) :: tl
+  | SExpr.list [SExpr.atom sym, SExpr.atom "stcan-bound", idxExpr, occExpr, scopeExpr] :: rest => do
+      let idx ← parseNatAtom idxExpr
+      let occ ← parseNatAtom occExpr
+      let sc ← parseNatAtom scopeExpr
+      let tl ← parseVarMapEntries rest
+      return (sym, (Var.stCanBound idx occ, sc)) :: tl
   | other :: _ => Except.error s!"SMT parse error: malformed var-map entry {reprStr other}"
 
 private def processCommand (cmd : SExpr) (st : ParsedSmt) : Except String ParsedSmt :=
@@ -201,8 +217,8 @@ private def processCommand (cmd : SExpr) (st : ParsedSmt) : Except String Parsed
       Except.ok { st with info := { st.info with status := some s } }
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":extensionality-collision-trace", SExpr.str s] =>
       Except.ok { st with info := { st.info with collisionTrace := some s } }
-  | SExpr.list [SExpr.atom "set-info", SExpr.atom ":sc-daemon-actions", SExpr.str s] =>
-      Except.ok { st with info := { st.info with scActions := some s } }
+  | SExpr.list [SExpr.atom "set-info", SExpr.atom ":desugar-actions", SExpr.str s] =>
+      Except.ok { st with info := { st.info with desugarActions := some s } }
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":stratification-success-depths", SExpr.str s] =>
       Except.ok { st with info := { st.info with successDepths := some s } }
   | SExpr.list [SExpr.atom "set-info", SExpr.atom ":stratification-witness", SExpr.list pairs] => do
@@ -247,8 +263,9 @@ private def verifyFormulaSpecParity (smt : ParsedSmt) : Except String (Option St
   | some src =>
       let cfg ← match smt.info.evalMode with
         | some "strict" => Except.ok EvalConfig.strict
-        | some "sc-bedrock" | none => Except.ok EvalConfig.default
-        | some other => Except.error s!"Unknown :eval-mode '{other}' (expected 'sc-bedrock' or 'strict')"
+        | some "pure-nf" | none => Except.ok EvalConfig.default
+        | some "counting" => Except.ok EvalConfig.counting
+        | some other => Except.error s!"Unknown :eval-mode '{other}' (expected 'pure-nf', 'strict', or 'counting')"
       let vm ← match smt.info.varMap with
         | some m => Except.ok m
         | none => Except.error ":formula-source requires :var-map metadata for spec-parity verification"
@@ -256,7 +273,7 @@ private def verifyFormulaSpecParity (smt : ParsedSmt) : Except String (Option St
         | Except.ok f => Except.ok f
         | Except.error err => Except.error s!"Failed to re-parse :formula-source '{src}': {err}"
       let expectedEdges : List Edge :=
-        buildEdges (extractConstraintsWithSC cfg false 0 parsedFormula)
+        buildEdges (extractConstraintsForConfig cfg parsedFormula)
       let mappedEdges ← smt.edges.mapM fun (srcSym, dstSym, w) => do
         let u ← match lookupVarMap vm srcSym with
           | some sv => Except.ok sv
@@ -269,7 +286,7 @@ private def verifyFormulaSpecParity (smt : ParsedSmt) : Except String (Option St
       let unexpectedAsserted := mappedEdges.filter (fun e => !(expectedEdges.contains e))
       if !missingExpected.isEmpty || !unexpectedAsserted.isEmpty then
         Except.error s!"Spec-parity mismatch against :formula-source '{src}': {missingExpected.length} missing expected edge(s), {unexpectedAsserted.length} unexpected asserted edge(s)."
-      let modeLabel := smt.info.evalMode.getD "sc-bedrock"
+      let modeLabel := smt.info.evalMode.getD "pure-nf"
       return some s!"Formula Spec-Parity: PASS ({expectedEdges.length} canonical edges match ':formula-source' under {modeLabel})."
 
 /--

@@ -429,13 +429,13 @@ Stratification successful.</code></pre>
 <li><code>stratify</code>: Oracle Call: Closes existential/stratification goals automatically if no negative-weight cycles exist.</li>
 <li><code>elevate</code>: Applies the T-Functor (<span class="math inline">\(x \mapsto \iota"x\)</span>) to manually neutralize stratification collisions.</li>
 <li><code>collapse_loop</code>: Reduces stable 0-weight self-referential cycles into a singular graph node using iterative Tarjan SCC mapping.</li>
-<li><code>sc_cut &lt;set&gt;</code>: Registers a Strongly Cantorian constant in the local bedrock outside comprehensions.</li>
+<li><code>sc_cut &lt;set&gt;</code>: Registers a genuinely Strongly Cantorian domain or nominal atom (such as <code>N</code> under Rosser’s Axiom of Counting, or <code>Omega</code>). Explicitly rejects <code>V</code> per Specker’s theorem.</li>
 </ul>
 </section>
 <section id="diagnostics" class="level3" data-number="1.3.4">
 <h3 data-number="1.3.4" class="anchored" data-anchor-id="diagnostics"><span class="header-section-number">1.3.4</span> Diagnostics</h3>
 <ul>
-<li><code>eval &lt;formula&gt;</code> / <code>eval_strict &lt;formula&gt;</code>: Parse topological shift under default SC-Bedrock or strict pure Quine NF, halting if negative-weight cycles emerge.</li>
+<li><code>eval &lt;formula&gt;</code> / <code>eval_strict &lt;formula&gt;</code> / <code>eval_counting &lt;formula&gt;</code>: Check stratification under Pure NF closed-constant desugaring (default), raw strict syntax, or NF + Rosser’s Axiom of Counting (<code>N</code> as Strongly Cantorian), halting with an explicit cycle trace if negative-weight cycles emerge.</li>
 <li><code>step &lt;formula&gt;</code>: Process a logical formula step-by-step, providing immediate feedback on geometric bounds.</li>
 </ul>
 </section>

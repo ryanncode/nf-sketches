@@ -168,7 +168,8 @@ private def resolveVar (name : String) : ParseM Var := do
 private def shiftBoundVar (v : Var) (delta : Nat) : Var :=
   match v with
   | Var.bound k => Var.bound (k + delta)
-  | Var.free s => Var.free s
+  | Var.stCanBound k i => Var.stCanBound (k + delta) i
+  | other => other
 
 private def expandMacroAux (params : List String) (args : List Var) (binderDepth : Nat) :
     Formula → ParseM Formula

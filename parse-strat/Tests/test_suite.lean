@@ -67,10 +67,30 @@ def test_transitive : Formula :=
 def test_disj_unstrat : Formula :=
   disj (conj (mem "x" "y") (mem "y" "z")) (mem "x" "x")
 
--- V ∈ V passes under default SC config (V pre-registered outside comprehensions),
--- fails under strict mode, while undeclared x ∈ x fails under both.
+-- V ∈ V passes under default pure NF closed-constant desugaring (V#0: 0, V#1: 1),
+-- fails under strict raw syntax; {x | x ∈ V ∧ V ∈ V} passes in pure NF, while
+-- bound shadowing {V | V ∈ V} (b0 ∈ b0), Russell {x | x ∈ V ∧ ~(x ∈ x)}, and
+-- singleton-map on V all fail.
 def test_v_in_v : Formula := mem "V" "V"
-def test_comp_v_in_v : Formula := Formula.comp 1 "V" (mem "V" "V")
+def test_comp_v_shadowed : Formula := Formula.comp 1 "V" (Formula.atom (Atomic.mem (Var.bound 0) (Var.bound 0)))
+def test_comp_free_v_in_v : Formula :=
+  Formula.comp 1 "x" (conj (Formula.atom (Atomic.mem (Var.bound 0) (Var.free "V"))) (mem "V" "V"))
+def test_comp_russell_in_v : Formula :=
+  Formula.comp 1 "x" (conj (Formula.atom (Atomic.mem (Var.bound 0) (Var.free "V")))
+    (neg (Formula.atom (Atomic.mem (Var.bound 0) (Var.bound 0)))))
+def test_singleton_map_on_v : Formula :=
+  conj (Formula.atom (Atomic.qpair (Var.free "p") (Var.free "x") (Var.free "s")))
+    (conj (mem "x" "s") (mem "x" "V"))
+-- Unstratified induction over N: {n | n ∈ N ∧ n ∈ A ∧ {n} ∈ B ∧ A = B}
+def test_unstrat_induction_n : Formula :=
+  Formula.comp 1 "n"
+    (conj (Formula.atom (Atomic.mem (Var.bound 0) (Var.free "N")))
+      (conj (Formula.atom (Atomic.mem (Var.bound 0) (Var.free "A")))
+        (conj (conj (Formula.atom (Atomic.mem (Var.bound 0) (Var.free "__set_0")))
+                    (mem "__set_0" "B"))
+              (eq "A" "B"))))
+def test_unguarded_disj_n : Formula :=
+  disj (mem "n" "N") (mem "n" "n")
 
 --------------------------------------------------------------------------------
 -- 4. Implication and Negation Semantics
@@ -163,8 +183,13 @@ def main : IO Unit := do
     ("Base Eq", test_base_eq, true),
     ("Transitive Shift", test_transitive, true),
     ("Strict Conjunctive Disjunction Rejects x in x", test_disj_unstrat, false),
-    ("Universal Set V in V (Default SC)", test_v_in_v, true),
-    ("Comprehension {V | V in V} Rejected", test_comp_v_in_v, false),
+    ("Universal Set V in V (Pure NF Closed-Constant Desugaring)", test_v_in_v, true),
+    ("Comprehension {x | x in V /\\ V in V} Valid in Pure NF", test_comp_free_v_in_v, true),
+    ("Shadowed Comprehension {V | V in V} Rejected", test_comp_v_shadowed, false),
+    ("Russell Inside V {x | x in V /\\ ~(x in x)} Rejected", test_comp_russell_in_v, false),
+    ("Singleton Map on V Rejected (Specker)", test_singleton_map_on_v, false),
+    ("Unstratified Induction Over N Rejected Without Axiom of Counting", test_unstrat_induction_n, false),
+    ("Unguarded Disjunction n in N \\/ n in n Rejected", test_unguarded_disj_n, false),
     ("Negation Push", test_neg_conj, true),
     ("Implication", test_impl, true),
     ("Universal", test_univ, true),
@@ -238,6 +263,49 @@ def main : IO Unit := do
         allOk := false
   | Except.ok _ =>
       IO.println "[FAIL] Parser failed to enforce maxNodes budget on wide formula"
+      allOk := false
+
+  -- Strict raw syntax rejects V in V; Counting mode allows unstratified induction over N while still rejecting unguarded disjunctions & Specker violations
+  if isSuccess (evaluateFormulaWithConfig EvalConfig.strict test_v_in_v) then
+    IO.println "[FAIL] Raw strict mode should reject un-desugared V in V"
+    allOk := false
+  else
+    IO.println "[PASS] Raw Strict Mode rejects un-desugared V in V"
+
+  if !isSuccess (evaluateFormulaWithConfig EvalConfig.counting test_unstrat_induction_n) then
+    IO.println "[FAIL] Axiom of Counting mode should accept unstratified induction over n in N"
+    allOk := false
+  else
+    IO.println "[PASS] Axiom of Counting accepts unstratified induction over n in N"
+
+  if isSuccess (evaluateFormulaWithConfig EvalConfig.counting test_unguarded_disj_n) then
+    IO.println "[FAIL] Axiom of Counting must NOT propagate stCan guards across disjunction"
+    allOk := false
+  else
+    IO.println "[PASS] Axiom of Counting rejects unguarded disjunction n in N \\/ n in n"
+
+  if isSuccess (evaluateFormulaWithConfig EvalConfig.counting test_singleton_map_on_v) then
+    IO.println "[FAIL] Axiom of Counting must still reject singleton map on V (Specker)"
+    allOk := false
+  else
+    IO.println "[PASS] Axiom of Counting still rejects singleton map on V (Specker)"
+
+  match EvalConfig.mkChecked ["V"] ["V"] [] with
+  | Except.error _ => IO.println "[PASS] EvalConfig.mkChecked rejects V in stCanDomains (Specker)"
+  | Except.ok _ =>
+      IO.println "[FAIL] EvalConfig.mkChecked allowed V in stCanDomains!"
+      allOk := false
+
+  match EvalConfig.mkChecked ["x"] [] [] with
+  | Except.error _ => IO.println "[PASS] EvalConfig.mkChecked rejects unverified closed constant 'x'"
+  | Except.ok _ =>
+      IO.println "[FAIL] EvalConfig.mkChecked allowed unverified closed constant 'x'!"
+      allOk := false
+
+  match ITP.scCutTactic EvalConfig.default "V" [{ ctx := [], target := test_v_in_v }] with
+  | Except.error _ => IO.println "[PASS] sc_cut V rejected per Specker's theorem"
+  | Except.ok _ =>
+      IO.println "[FAIL] sc_cut V was accepted!"
       allOk := false
 
   if !allOk then

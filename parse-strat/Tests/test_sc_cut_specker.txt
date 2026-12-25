@@ -1,0 +1,5 @@
+theorem Specker_StCan_Test V in V
+sc_cut V
+sc_cut N
+eval {n | n in N /\ n in A /\ {n} in B /\ A = B}
+exit

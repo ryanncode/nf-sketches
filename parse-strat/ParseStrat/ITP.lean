@@ -289,14 +289,17 @@ def collapseLoopTactic : Tactic
 private def isAdmissibilityGoal (cfg : EvalConfig) : Formula → Bool
   | Formula.comp _ _ _ => true
   | Formula.atom (Atomic.eq a b) => a == b
-  | Formula.atom (Atomic.mem x y) => isSCNeutralized cfg false x y
+  | Formula.atom (Atomic.mem (Var.free x) (Var.free y)) =>
+      (strListContains cfg.closedConstants x && strListContains cfg.closedConstants y) ||
+      strListContains cfg.stCanVars x ||
+      strListContains cfg.stCanVars y
   | _ => false
 
 /--
 Sound stratification oracle tactic:
-1. Certifies weak stratification of `ctx ∧ target` under `cfg`.
+1. Certifies weak stratification of `ctx ∧ target` under `cfg` (`desugarFormula cfg`).
 2. Closes the goal ONLY if `target` is a stratification/comprehension admissibility
-   goal (`{x | P}`, `x = x`, or declared SC-bedrock `V ∈ V`).
+   goal (`{x | P}`, `x = x`, closed-constant `V ∈ V`, or declared stCan membership).
 3. For general propositions, leaves the goal open if stratified (preventing false proofs
    of arbitrary unproved formulas) and rejects with Extensionality Collision if unstratified.
 -/
@@ -327,7 +330,7 @@ def elevateTactic (targetName : Option String := none) : Tactic
           match targetName with
           | some t => if t.isEmpty || s == t then Var.free (s ++ "_iota") else Var.free s
           | none => Var.free (s ++ "_iota")
-      | Var.bound n => Var.bound n
+      | other => other
     Except.ok ({ g with target := mapVars elevateVar g.target } :: gs)
 
 /-- Schonfinkel bracket abstraction preserving variable identifiers across all AST constructors. -/
@@ -346,6 +349,9 @@ private def combVar (env : List String) : Var → UntypedComb.Comb
       match env[n]? with
       | some key => UntypedComb.Comb.var key
       | none => UntypedComb.Comb.var s!"b{n}"
+  | Var.constOcc c i => UntypedComb.Comb.var s!"{c}#{i}"
+  | Var.stCanFree x i => UntypedComb.Comb.var s!"{x}#{i}"
+  | Var.stCanBound k i => UntypedComb.Comb.var s!"b{k}#{i}"
 
 def schonfinkelAtomic (env : List String := []) : Atomic → UntypedComb.Comb
   | Atomic.eq x y => UntypedComb.Comb.app (UntypedComb.Comb.app (UntypedComb.Comb.terminal "EQ") (combVar env x)) (combVar env y)
@@ -388,18 +394,26 @@ def schonfinkelTactic : Tactic := fun ps =>
   | Except.ok (ps', _) => Except.ok ps'
   | Except.error e => Except.error e
 
-/-- Strongly Cantorian bedrock cut: registers `varName` into `cfg.scConstants` and records `SC_BEDROCK_<var>`. -/
+/--
+Strongly Cantorian domain/atom cut: registers a genuinely Strongly Cantorian domain or
+nominal atom (e.g. `N` under Rosser's Axiom of Counting, or a singleton-fixed atom `Omega`).
+Explicitly rejects `"V"` per Specker's theorem (`|V| > |P_1(V)|`).
+-/
 def scCutTactic (cfg : EvalConfig) (varName : String) (ps : ProofState) :
     Except String (ProofState × EvalConfig) :=
   match ps with
   | [] => Except.error "No active goals."
   | g :: gs =>
-    let newConsts := if cfg.scConstants.contains varName then cfg.scConstants else cfg.scConstants ++ [varName]
-    let newCfg : EvalConfig := { cfg with enableSCBedrock := true, scConstants := newConsts }
-    let v := Var.free varName
-    let hypName := s!"SC_BEDROCK_{varName}"
-    let newCtx := if g.ctx.any (fun (n, _) => n == hypName) then g.ctx else (hypName, Formula.atom (Atomic.eq v v)) :: g.ctx
-    Except.ok ({ g with ctx := newCtx } :: gs, newCfg)
+    if varName == "V" then
+      Except.error "Specker's theorem: Universal Set V is provably non-Cantorian and cannot be registered via sc_cut."
+    else
+      let newDomains := if cfg.stCanDomains.contains varName then cfg.stCanDomains else cfg.stCanDomains ++ [varName]
+      let newVars := if cfg.stCanVars.contains varName then cfg.stCanVars else cfg.stCanVars ++ [varName]
+      let newCfg : EvalConfig := { cfg with stCanDomains := newDomains, stCanVars := newVars }
+      let v := Var.free varName
+      let hypName := s!"STCAN_{varName}"
+      let newCtx := if g.ctx.any (fun (n, _) => n == hypName) then g.ctx else (hypName, Formula.atom (Atomic.eq v v)) :: g.ctx
+      Except.ok ({ g with ctx := newCtx } :: gs, newCfg)
 
 /-- Geometric diagnostic step on the active goal target. -/
 def stepTacticWithConfig (cfg : EvalConfig) : Tactic

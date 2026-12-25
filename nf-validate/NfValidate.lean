@@ -17,6 +17,9 @@ fallback, and total decidable witness/cycle checkers (`verifyWitness`,
 inductive Var where
   | free : String → Var
   | bound : Nat → Var
+  | constOcc : String → Nat → Var
+  | stCanFree : String → Nat → Var
+  | stCanBound : Nat → Nat → Var
   deriving Repr, DecidableEq, Hashable, ToJson, FromJson
 
 instance : Inhabited Var where
@@ -53,44 +56,220 @@ def Formula.eq (x y : Var) : Formula := Formula.atom (Atomic.eq x y)
 def Formula.mem (x y : Var) : Formula := Formula.atom (Atomic.mem x y)
 
 --------------------------------------------------------------------------------
--- 2. EVALUATION CONFIG (HYBRID SC BEDROCK / UNIVERSAL SET CONSTANT POLICY)
+-- 2. EVALUATION CONFIG (VERIFIED CLOSED DEFINABLE CONSTANTS & TRUE STCAN DOMAINS)
 --------------------------------------------------------------------------------
 
 /--
-Configuration controlling Strongly Cantorian (SC) constant neutralization.
-- `EvalConfig.strict`: Pure Quine weak stratification (no SC exemptions).
-- `EvalConfig.default`: Pre-registers Universal Set constant `"V"` outside
-  comprehensions (`inComp = false`). Undeclared variables (e.g. `x ∈ x`) and
-  all comprehension interiors (`{x | ...}`) remain strictly stratified.
+Verified base-NF closed definable constants backed by closed stratified defining
+predicates with unique existence (∃! u. Δ_c(u) via Stratified Comprehension +
+Extensionality):
+- `"V"`: Universal Set (∀z. z ∈ u ↔ z = z)
+- `"Empty"`: Empty Set (∀z. ¬(z ∈ u))
+Arbitrary unchecked symbols are rejected so elimination of defined descriptions
+remains sound under negation and nested quantifiers.
+-/
+def verifiedClosedConstants : List String := ["V", "Empty"]
+
+/--
+Configuration controlling closed definable constant desugaring and opt-in
+Strongly Cantorian (stCan) domains in Quine's New Foundations (NF):
+- `EvalConfig.strict`: Raw un-desugared 1937 Quine stratification (`V ∈ V` fails raw syntax).
+- `EvalConfig.default` (`pure-nf`): Pure 1937 Quine NF with occurrence-polymorphic
+  desugaring for verified closed definable constants (`["V", "Empty"]`); zero extra axioms.
+- `EvalConfig.counting` (`counting`): Pure NF + Rosser's Axiom of Counting (`"N"` as
+  a genuinely Strongly Cantorian domain enabling unstratified induction over `n ∈ N`).
+`"V"` is provably non-Cantorian by Specker's theorem and is strictly forbidden in
+`stCanDomains` and `stCanVars`.
 -/
 structure EvalConfig where
-  enableSCBedrock : Bool := true
-  scConstants : List String := ["V"]
+  closedConstants : List String := ["V", "Empty"]
+  stCanDomains : List String := []
+  stCanVars : List String := []
   deriving Repr, DecidableEq, ToJson, FromJson
 
 def EvalConfig.strict : EvalConfig :=
-  { enableSCBedrock := false, scConstants := [] }
+  { closedConstants := [], stCanDomains := [], stCanVars := [] }
 
 def EvalConfig.default : EvalConfig :=
-  { enableSCBedrock := true, scConstants := ["V"] }
+  { closedConstants := ["V", "Empty"], stCanDomains := [], stCanVars := [] }
 
-def EvalConfig.withSCConstants (consts : List String) : EvalConfig :=
-  { enableSCBedrock := true, scConstants := consts }
+def EvalConfig.counting : EvalConfig :=
+  { closedConstants := ["V", "Empty"], stCanDomains := ["N"], stCanVars := [] }
 
-def isSCVar (cfg : EvalConfig) : Var → Bool
-  | Var.free s => cfg.scConstants.contains s
-  | Var.bound _ => false
+def strListContains : List String → String → Bool
+  | [], _ => false
+  | x :: rest, s => if decide (x = s) then true else strListContains rest s
 
-/--
-An atomic membership `x ∈ y` is SC-neutralized iff SC bedrock is enabled,
-we are strictly outside a set comprehension (`!inComp`), and at least one
-endpoint is a declared free SC/Universal constant.
--/
-def isSCNeutralized (cfg : EvalConfig) (inComp : Bool) (x y : Var) : Bool :=
-  cfg.enableSCBedrock && !inComp && (isSCVar cfg x || isSCVar cfg y)
+def natListContains : List Nat → Nat → Bool
+  | [], _ => false
+  | x :: rest, k => if Nat.beq x k then true else natListContains rest k
+
+/-- Validity invariant: closed constants must be verified, and `"V"` can never be stCan. -/
+def EvalConfig.isValid (cfg : EvalConfig) : Bool :=
+  cfg.closedConstants.all (fun c => strListContains verifiedClosedConstants c) &&
+  !strListContains cfg.stCanDomains "V" &&
+  !strListContains cfg.stCanVars "V"
+
+def EvalConfig.mkChecked (closedConsts stDomains stVars : List String) : Except String EvalConfig :=
+  if strListContains stDomains "V" || strListContains stVars "V" then
+    Except.error "Specker's theorem: Universal Set V is provably non-Cantorian and cannot be registered as Strongly Cantorian."
+  else if !closedConsts.all (fun c => strListContains verifiedClosedConstants c) then
+    Except.error "Unverified closed constant: closedConstants must belong to the verified base-NF registry (V, Empty) backed by unique existence."
+  else
+    Except.ok { closedConstants := closedConsts, stCanDomains := stDomains, stCanVars := stVars }
 
 --------------------------------------------------------------------------------
--- 3. CANONICAL CONSTRAINT GENERATION (STRICT CONJUNCTIVE WEAK STRATIFICATION)
+-- 2.5 PURE ZERO-AXIOM DESUGARING (CLOSED-CONSTANT & STCAN OCCURRENCE SPLITTING)
+--------------------------------------------------------------------------------
+
+/--
+Collects variables positively guarded by `v ∈ dom` (`dom ∈ domains`) through
+conjunctions only (never through disjunction, negation, or implication).
+-/
+def collectPositiveStCanGuards (domains : List String) : Formula → List String × List Nat
+  | Formula.atom a =>
+      match a with
+      | Atomic.mem x y =>
+          match x, y with
+          | Var.free xf, Var.free dom =>
+              if strListContains domains dom then ([xf], []) else ([], [])
+          | Var.bound k, Var.free dom =>
+              if strListContains domains dom then ([], [k]) else ([], [])
+          | Var.free _, Var.bound _ => ([], [])
+          | Var.free _, Var.constOcc _ _ => ([], [])
+          | Var.free _, Var.stCanFree _ _ => ([], [])
+          | Var.free _, Var.stCanBound _ _ => ([], [])
+          | Var.bound _, Var.bound _ => ([], [])
+          | Var.bound _, Var.constOcc _ _ => ([], [])
+          | Var.bound _, Var.stCanFree _ _ => ([], [])
+          | Var.bound _, Var.stCanBound _ _ => ([], [])
+          | Var.constOcc _ _, _ => ([], [])
+          | Var.stCanFree _ _, _ => ([], [])
+          | Var.stCanBound _ _, _ => ([], [])
+      | Atomic.lt _ _ => ([], [])
+      | Atomic.eq _ _ => ([], [])
+      | Atomic.qpair _ _ _ => ([], [])
+      | Atomic.qproj1 _ _ => ([], [])
+      | Atomic.qproj2 _ _ => ([], [])
+      | Atomic.app _ _ _ => ([], [])
+      | Atomic.lam _ _ _ => ([], [])
+  | Formula.conj p q =>
+      let (fp, bp) := collectPositiveStCanGuards domains p
+      let (fq, bq) := collectPositiveStCanGuards domains q
+      (fp ++ fq, bp ++ bq)
+  | Formula.neg _ => ([], [])
+  | Formula.disj _ _ => ([], [])
+  | Formula.impl _ _ => ([], [])
+  | Formula.univ _ _ _ => ([], [])
+  | Formula.exist _ _ _ => ([], [])
+  | Formula.comp _ _ _ => ([], [])
+
+def desugarVar (cfg : EvalConfig) (gFree : List String) (gBound : List Nat) (occ : Nat) : Var → Var × Nat
+  | Var.free s =>
+      if strListContains cfg.closedConstants s then
+        (Var.constOcc s occ, occ + 1)
+      else if strListContains cfg.stCanVars s || strListContains gFree s then
+        (Var.stCanFree s occ, occ + 1)
+      else
+        (Var.free s, occ)
+  | Var.bound k =>
+      if natListContains gBound k then
+        (Var.stCanBound k occ, occ + 1)
+      else
+        (Var.bound k, occ)
+  | Var.constOcc c i => (Var.constOcc c i, occ)
+  | Var.stCanFree x i => (Var.stCanFree x i, occ)
+  | Var.stCanBound k i => (Var.stCanBound k i, occ)
+
+def desugarAtomic (cfg : EvalConfig) (gFree : List String) (gBound : List Nat) (occ : Nat) :
+    Atomic → Atomic × Nat
+  | Atomic.lt x y =>
+      let (x', o1) := desugarVar cfg gFree gBound occ x
+      let (y', o2) := desugarVar cfg gFree gBound o1 y
+      (Atomic.lt x' y', o2)
+  | Atomic.eq x y =>
+      let (x', o1) := desugarVar cfg gFree gBound occ x
+      let (y', o2) := desugarVar cfg gFree gBound o1 y
+      (Atomic.eq x' y', o2)
+  | Atomic.mem x y =>
+      let (x', o1) := desugarVar cfg gFree gBound occ x
+      let (y', o2) := desugarVar cfg gFree gBound o1 y
+      (Atomic.mem x' y', o2)
+  | Atomic.qpair p x y =>
+      let (p', o1) := desugarVar cfg gFree gBound occ p
+      let (x', o2) := desugarVar cfg gFree gBound o1 x
+      let (y', o3) := desugarVar cfg gFree gBound o2 y
+      (Atomic.qpair p' x' y', o3)
+  | Atomic.qproj1 z p =>
+      let (z', o1) := desugarVar cfg gFree gBound occ z
+      let (p', o2) := desugarVar cfg gFree gBound o1 p
+      (Atomic.qproj1 z' p', o2)
+  | Atomic.qproj2 z p =>
+      let (z', o1) := desugarVar cfg gFree gBound occ z
+      let (p', o2) := desugarVar cfg gFree gBound o1 p
+      (Atomic.qproj2 z' p', o2)
+  | Atomic.app z u v =>
+      let (z', o1) := desugarVar cfg gFree gBound occ z
+      let (u', o2) := desugarVar cfg gFree gBound o1 u
+      let (v', o3) := desugarVar cfg gFree gBound o2 v
+      (Atomic.app z' u' v', o3)
+  | Atomic.lam z x t =>
+      let (z', o1) := desugarVar cfg gFree gBound occ z
+      let (x', o2) := desugarVar cfg gFree gBound o1 x
+      let (t', o3) := desugarVar cfg gFree gBound o2 t
+      (Atomic.lam z' x' t', o3)
+
+/--
+Deterministic, structurally recursive occurrence-splitting pass.
+- Free occurrences of `cfg.closedConstants` split into `Var.constOcc c i`.
+- Variables in `cfg.stCanVars` or positively guarded by `v ∈ dom` (`dom ∈ cfg.stCanDomains`)
+  across `conj` / `impl`-LHS split into `Var.stCanFree` / `Var.stCanBound`.
+- Under `EvalConfig.strict`, returns `(f, occ)` identically.
+-/
+def shiftNatList : List Nat → List Nat
+  | [] => []
+  | k :: ks => (k + 1) :: shiftNatList ks
+
+def desugarFormulaAux (cfg : EvalConfig) (gFree : List String) (gBound : List Nat) (occ : Nat) :
+    Formula → Formula × Nat
+  | Formula.atom a =>
+      let (a', o1) := desugarAtomic cfg gFree gBound occ a
+      (Formula.atom a', o1)
+  | Formula.neg p =>
+      let (p', o1) := desugarFormulaAux cfg gFree gBound occ p
+      (Formula.neg p', o1)
+  | Formula.conj p q =>
+      let (fp, bp) := collectPositiveStCanGuards cfg.stCanDomains p
+      let (fq, bq) := collectPositiveStCanGuards cfg.stCanDomains q
+      let gFree' := gFree ++ fp ++ fq
+      let gBound' := gBound ++ bp ++ bq
+      let (p', o1) := desugarFormulaAux cfg gFree' gBound' occ p
+      let (q', o2) := desugarFormulaAux cfg gFree' gBound' o1 q
+      (Formula.conj p' q', o2)
+  | Formula.disj p q =>
+      let (p', o1) := desugarFormulaAux cfg gFree gBound occ p
+      let (q', o2) := desugarFormulaAux cfg gFree gBound o1 q
+      (Formula.disj p' q', o2)
+  | Formula.impl p q =>
+      let (fp, bp) := collectPositiveStCanGuards cfg.stCanDomains p
+      let (p', o1) := desugarFormulaAux cfg gFree gBound occ p
+      let (q', o2) := desugarFormulaAux cfg (gFree ++ fp) (gBound ++ bp) o1 q
+      (Formula.impl p' q', o2)
+  | Formula.univ n name p =>
+      let (p', o1) := desugarFormulaAux cfg gFree (shiftNatList gBound) occ p
+      (Formula.univ n name p', o1)
+  | Formula.exist n name p =>
+      let (p', o1) := desugarFormulaAux cfg gFree (shiftNatList gBound) occ p
+      (Formula.exist n name p', o1)
+  | Formula.comp n name p =>
+      let (p', o1) := desugarFormulaAux cfg gFree (shiftNatList gBound) occ p
+      (Formula.comp n name p', o1)
+
+def desugarFormula (cfg : EvalConfig) (f : Formula) : Formula :=
+  (desugarFormulaAux cfg [] [] 0 f).1
+
+--------------------------------------------------------------------------------
+-- 3. CANONICAL CONSTRAINT GENERATION (PURE 1937 QUINE WEAK STRATIFICATION)
 --------------------------------------------------------------------------------
 
 abbrev ScopedVar := Var × Nat
@@ -103,10 +282,11 @@ structure Constraint where
   deriving Repr, DecidableEq, ToJson, FromJson
 
 /--
-Canonical constraint extraction across all subformulas (no DNF disjunct
-dropping). Edge `u -> v` with weight `w` encodes `d[v] ≤ d[u] + w`:
+Canonical pure 1937 Quine constraint extraction across all subformulas (no DNF
+disjunct dropping and zero edge deletion). Edge `u -> v` with weight `w` encodes
+`d[v] ≤ d[u] + w`:
 - `x = y`        : `x ↔ y (0)`                     (`d[x] = d[y]`)
-- `x ∈ y`        : `x → y (+1), y → x (-1)`        (`d[y] = d[x] + 1`, unless SC-neutralized)
+- `x ∈ y`        : `x → y (+1), y → x (-1)`        (`d[y] = d[x] + 1`)
 - `x < y`        : `y → x (-1)` directed           (`d[x] ≤ d[y] - 1`)
 - `qpair(p,x,y)` : `p ↔ x (0), p ↔ y (0)`          (`d[p] = d[x] = d[y]`)
 - `qproj1(z,p)`  : `z ↔ p (0)`                     (`d[z] = d[p]`)
@@ -114,14 +294,13 @@ dropping). Edge `u -> v` with weight `w` encodes `d[v] ≤ d[u] + w`:
 - `app(z,u,v)`   : `v ↔ z (0), v → u (+1)` dir     (`d[z] = d[v], d[u] ≤ d[v] + 1`)
 - `lam(z,x,t)`   : `x ↔ t (0), x → z (+1)` dir     (`d[t] = d[x], d[z] ≤ d[x] + 1`)
 -/
-def extractConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (scope : Nat) : Formula → List Constraint
+def extractConstraintsAux (scope : Nat) : Formula → List Constraint
   | Formula.atom (Atomic.lt x y) =>
       [{ v1 := (y, scope), v2 := (x, scope), diff := -1, directed := true }]
   | Formula.atom (Atomic.eq x y) =>
       [{ v1 := (x, scope), v2 := (y, scope), diff := 0, directed := false }]
   | Formula.atom (Atomic.mem x y) =>
-      if isSCNeutralized cfg inComp x y then []
-      else [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
+      [{ v1 := (x, scope), v2 := (y, scope), diff := 1, directed := false }]
   | Formula.atom (Atomic.qpair p x y) =>
       [{ v1 := (p, scope), v2 := (x, scope), diff := 0, directed := false },
        { v1 := (p, scope), v2 := (y, scope), diff := 0, directed := false }]
@@ -135,37 +314,56 @@ def extractConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (scope : Nat) : 
   | Formula.atom (Atomic.lam z x t) =>
       [{ v1 := (x, scope), v2 := (t, scope), diff := 0, directed := false },
        { v1 := (x, scope), v2 := (z, scope), diff := 1, directed := true }]
-  | Formula.neg p => extractConstraintsWithSC cfg inComp scope p
-  | Formula.conj p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
-  | Formula.disj p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
-  | Formula.impl p q => extractConstraintsWithSC cfg inComp scope p ++ extractConstraintsWithSC cfg inComp scope q
-  | Formula.univ n _ p => extractConstraintsWithSC cfg inComp n p
-  | Formula.exist n _ p => extractConstraintsWithSC cfg inComp n p
-  | Formula.comp n _ p => extractConstraintsWithSC cfg true n p
-
-def extractConstraintsAux (scope : Nat) (f : Formula) : List Constraint :=
-  extractConstraintsWithSC EvalConfig.strict false scope f
+  | Formula.neg p => extractConstraintsAux scope p
+  | Formula.conj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
+  | Formula.disj p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
+  | Formula.impl p q => extractConstraintsAux scope p ++ extractConstraintsAux scope q
+  | Formula.univ n _ p => extractConstraintsAux n p
+  | Formula.exist n _ p => extractConstraintsAux n p
+  | Formula.comp n _ p => extractConstraintsAux n p
 
 def extractConstraints (f : Formula) : List Constraint :=
   extractConstraintsAux 0 f
 
+/-- Extracts canonical pure-NF constraints after deterministic `desugarFormula cfg f`. -/
+def extractConstraintsForConfig (cfg : EvalConfig) (f : Formula) : List Constraint :=
+  extractConstraints (desugarFormula cfg f)
+
 def varNamePlain : Var → String
   | Var.free s => s
   | Var.bound n => s!"b{n}"
+  | Var.constOcc c i => s!"{c}#{i}"
+  | Var.stCanFree x i => s!"{x}#{i}"
+  | Var.stCanBound k i => s!"b{k}#{i}"
 
-def extractSCActions (cfg : EvalConfig) (inComp : Bool) (scope : Nat) : Formula → List String
-  | Formula.atom (Atomic.mem x y) =>
-      if isSCNeutralized cfg inComp x y then
-        [s!"Neutralized SC membership {varNamePlain x} ∈ {varNamePlain y} at scope {scope}"]
-      else []
-  | Formula.atom _ => []
-  | Formula.neg p => extractSCActions cfg inComp scope p
-  | Formula.conj p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
-  | Formula.disj p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
-  | Formula.impl p q => extractSCActions cfg inComp scope p ++ extractSCActions cfg inComp scope q
-  | Formula.univ n _ p => extractSCActions cfg inComp n p
-  | Formula.exist n _ p => extractSCActions cfg inComp n p
-  | Formula.comp n _ p => extractSCActions cfg true n p
+private def collectDesugarActionsVar (scope : Nat) : Var → List String
+  | Var.constOcc c i => [s!"Closed constant {c} → {c}#{i} at scope {scope} (conservative pure NF)"]
+  | Var.stCanFree x i => [s!"Nominal stCan variable {x} → {x}#{i} at scope {scope}"]
+  | Var.stCanBound k i => [s!"Nominal stCan bound b{k} → b{k}#{i} at scope {scope}"]
+  | _ => []
+
+private def collectDesugarActionsAux (scope : Nat) : Formula → List String
+  | Formula.atom (Atomic.lt x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
+  | Formula.atom (Atomic.eq x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
+  | Formula.atom (Atomic.mem x y) => collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
+  | Formula.atom (Atomic.qpair p x y) =>
+      collectDesugarActionsVar scope p ++ collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope y
+  | Formula.atom (Atomic.qproj1 z p) => collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope p
+  | Formula.atom (Atomic.qproj2 z p) => collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope p
+  | Formula.atom (Atomic.app z u v) =>
+      collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope u ++ collectDesugarActionsVar scope v
+  | Formula.atom (Atomic.lam z x t) =>
+      collectDesugarActionsVar scope z ++ collectDesugarActionsVar scope x ++ collectDesugarActionsVar scope t
+  | Formula.neg p => collectDesugarActionsAux scope p
+  | Formula.conj p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
+  | Formula.disj p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
+  | Formula.impl p q => collectDesugarActionsAux scope p ++ collectDesugarActionsAux scope q
+  | Formula.univ n _ p => collectDesugarActionsAux n p
+  | Formula.exist n _ p => collectDesugarActionsAux n p
+  | Formula.comp n _ p => collectDesugarActionsAux n p
+
+def extractDesugarActions (cfg : EvalConfig) (f : Formula) : List String :=
+  collectDesugarActionsAux 0 (desugarFormula cfg f)
 
 --------------------------------------------------------------------------------
 -- 4. GRAPH REPRESENTATION
@@ -653,17 +851,14 @@ def evaluateClause (vars : List ScopedVar) (constraints : List Constraint) :
 -- 7. SCOPE-PARTITIONED EVALUATION & CERTIFIED ENTRYPOINTS
 --------------------------------------------------------------------------------
 
-def extractScopeConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (targetScope : Nat) (currentScope : Nat) :
+def extractScopeConstraints (targetScope : Nat) (currentScope : Nat) :
     Formula → List Constraint
   | Formula.atom (Atomic.lt x y) =>
       if currentScope == targetScope then [{ v1 := (y, currentScope), v2 := (x, currentScope), diff := -1, directed := true }] else []
   | Formula.atom (Atomic.eq x y) =>
       if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 0, directed := false }] else []
   | Formula.atom (Atomic.mem x y) =>
-      if currentScope == targetScope then
-        if isSCNeutralized cfg inComp x y then []
-        else [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 1, directed := false }]
-      else []
+      if currentScope == targetScope then [{ v1 := (x, currentScope), v2 := (y, currentScope), diff := 1, directed := false }] else []
   | Formula.atom (Atomic.qpair p x y) =>
       if currentScope == targetScope then
         [{ v1 := (p, currentScope), v2 := (x, currentScope), diff := 0, directed := false },
@@ -683,16 +878,13 @@ def extractScopeConstraintsWithSC (cfg : EvalConfig) (inComp : Bool) (targetScop
         [{ v1 := (x, currentScope), v2 := (t, currentScope), diff := 0, directed := false },
          { v1 := (x, currentScope), v2 := (z, currentScope), diff := 1, directed := true }]
       else []
-  | Formula.neg p => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p
-  | Formula.conj p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
-  | Formula.disj p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
-  | Formula.impl p q => extractScopeConstraintsWithSC cfg inComp targetScope currentScope p ++ extractScopeConstraintsWithSC cfg inComp targetScope currentScope q
-  | Formula.univ n _ p => extractScopeConstraintsWithSC cfg inComp targetScope n p
-  | Formula.exist n _ p => extractScopeConstraintsWithSC cfg inComp targetScope n p
-  | Formula.comp n _ p => extractScopeConstraintsWithSC cfg true targetScope n p
-
-def extractScopeConstraints (targetScope : Nat) (currentScope : Nat) (f : Formula) : List Constraint :=
-  extractScopeConstraintsWithSC EvalConfig.strict false targetScope currentScope f
+  | Formula.neg p => extractScopeConstraints targetScope currentScope p
+  | Formula.conj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
+  | Formula.disj p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
+  | Formula.impl p q => extractScopeConstraints targetScope currentScope p ++ extractScopeConstraints targetScope currentScope q
+  | Formula.univ n _ p => extractScopeConstraints targetScope n p
+  | Formula.exist n _ p => extractScopeConstraints targetScope n p
+  | Formula.comp n _ p => extractScopeConstraints targetScope n p
 
 def extractScopeVars (targetScope : Nat) (currentScope : Nat) : Formula → List ScopedVar
   | Formula.atom (Atomic.lt x y) => if currentScope == targetScope then [(x, currentScope), (y, currentScope)] else []
@@ -711,42 +903,33 @@ def extractScopeVars (targetScope : Nat) (currentScope : Nat) : Formula → List
   | Formula.exist n _ p => extractScopeVars targetScope n p
   | Formula.comp n _ p => extractScopeVars targetScope n p
 
-theorem filter_constraints_eq_extractScopeWithSC (cfg : EvalConfig) (inComp : Bool) (f : Formula) (scope targetScope : Nat) :
-  (extractConstraintsWithSC cfg inComp scope f).filter (fun c => c.v1.2 == targetScope) =
-    extractScopeConstraintsWithSC cfg inComp targetScope scope f := by
-  induction f generalizing scope inComp
+theorem filter_constraints_eq_extractScope (f : Formula) (scope targetScope : Nat) :
+  (extractConstraintsAux scope f).filter (fun c => c.v1.2 == targetScope) = extractScopeConstraints targetScope scope f := by
+  induction f generalizing scope
   case atom a =>
-    cases a with
-    | mem x y =>
-      by_cases h : scope = targetScope <;> by_cases hsc : isSCNeutralized cfg inComp x y <;>
-        simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, h, hsc]
-    | _ =>
-      by_cases h : scope = targetScope <;> simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, h]
+    cases a <;>
+    (by_cases h : scope = targetScope <;> simp [extractConstraintsAux, extractScopeConstraints, h])
   case neg p ih =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
-    exact ih inComp scope
+    simp [extractConstraintsAux, extractScopeConstraints]
+    exact ih scope
   case conj p q ih1 ih2 =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
+    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
     rw [ih1, ih2]
   case disj p q ih1 ih2 =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
+    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
     rw [ih1, ih2]
   case impl p q ih1 ih2 =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC, List.filter_append]
+    simp [extractConstraintsAux, extractScopeConstraints, List.filter_append]
     rw [ih1, ih2]
   case univ n x p ih =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
-    exact ih inComp n
+    simp [extractConstraintsAux, extractScopeConstraints]
+    exact ih n
   case exist n x p ih =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
-    exact ih inComp n
+    simp [extractConstraintsAux, extractScopeConstraints]
+    exact ih n
   case comp n x p ih =>
-    simp [extractConstraintsWithSC, extractScopeConstraintsWithSC]
-    exact ih true n
-
-theorem filter_constraints_eq_extractScope (f : Formula) (scope targetScope : Nat) :
-  (extractConstraintsAux scope f).filter (fun c => c.v1.2 == targetScope) = extractScopeConstraints targetScope scope f :=
-  filter_constraints_eq_extractScopeWithSC EvalConfig.strict false f scope targetScope
+    simp [extractConstraintsAux, extractScopeConstraints]
+    exact ih n
 
 theorem filter_vars_eq_extractScope (f : Formula) (scope targetScope : Nat) :
   (getFormulaVarsAux scope f).filter (fun v => v.2 == targetScope) = extractScopeVars targetScope scope f := by
@@ -939,14 +1122,16 @@ def solveBellmanFordFallback (edges : List Edge) : StratCert :=
       StratCert.invalid (extractNegCycle ((st e.src).2 ++ [e]))
 
 /--
-Runs the fast O(V+E) / Bellman-Ford solver under `cfg` and immediately certifies the
-output via `verifyWitness` (SAT) or `verifyNegativeCycle` (UNSAT), falling back to the
-formally verified total `solveBellmanFordFallback` if the fast path ever fails verification.
+Runs `desugarFormula cfg f`, solves the resulting pure 1937 Quine constraint graph via
+the fast O(V+E) / Tarjan-DAG / Bellman-Ford pipeline, and certifies the output via
+`verifyWitness` (SAT) or `verifyNegativeCycle` (UNSAT), falling back to the formally
+verified total `solveBellmanFordFallback` so `StratCert` is total with zero `uncertified`.
 -/
 def checkStratCertified (cfg : EvalConfig) (f : Formula) : StratCert :=
-  let constraints := extractConstraintsWithSC cfg false 0 f
+  let desugared := desugarFormula cfg f
+  let constraints := extractConstraints desugared
   let edges := buildEdges constraints
-  let vars := getFormulaVars f
+  let vars := getFormulaVars desugared
   match evaluateClausePartitioned vars constraints with
   | StratificationResult.success w =>
       if verifyWitness w edges then
@@ -1101,7 +1286,10 @@ def classifySubsystems (w : StratificationWitness) (baseVar : Option Var := none
         match baseVar with
         | some bv => lookupVarWeight l bv
         | none =>
-            let freeWeights := l.filterMap (fun (v, wt) => match v with | Var.free _ => some wt | Var.bound _ => none)
+            let freeWeights := l.filterMap (fun (v, wt) =>
+              match v with
+              | Var.bound _ | Var.stCanBound _ _ => none
+              | _ => some wt)
             let pool := if freeWeights.isEmpty then l.map (·.2) else freeWeights
             match pool with
             | [] => 0
@@ -1109,8 +1297,8 @@ def classifySubsystems (w : StratificationWitness) (baseVar : Option Var := none
       let isNFI := l.all (fun (_, wt) => wt <= baseW + 1)
       let isNFP := l.all (fun (v, wt) =>
         match v with
-        | Var.bound _ => wt <= baseW
-        | Var.free _ => wt <= baseW + 1)
+        | Var.bound _ | Var.stCanBound _ _ => wt <= baseW
+        | _ => wt <= baseW + 1)
       (isNFP, isNFI)
   w.foldl (fun (accNFP, accNFI) (_, l) =>
     let (nfp, nfi) := checkScope l
@@ -1128,6 +1316,9 @@ def scopedVarToString (sv : ScopedVar) : String :=
   let vStr := match v with
     | Var.free s => s
     | Var.bound n => s!"_{n}"
+    | Var.constOcc c i => s!"{c}#{i}"
+    | Var.stCanFree x i => s!"{x}#{i}"
+    | Var.stCanBound k i => s!"_{k}#{i}"
   s!"{vStr}@{scope}"
 
 def cycleToPairs (c : List ScopedVar) : List (ScopedVar × ScopedVar) :=

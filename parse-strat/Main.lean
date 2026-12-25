@@ -38,6 +38,18 @@ def formatVarUI : Var → String
     let parts := s.splitOn "@"
     if parts.length > 0 then parts.head! else s
   | Var.bound n => s!"v{n}"
+  | Var.constOcc c i => s!"{c}#{i}"
+  | Var.stCanFree x i => s!"{x}#{i}"
+  | Var.stCanBound k i => s!"v{k}#{i}"
+
+private def formatVerdictLabel (cfg : EvalConfig) (f : Formula) : String :=
+  let actions := extractDesugarActions cfg f
+  if actions.isEmpty then
+    "STRATIFIED (Raw Quine NF)"
+  else if actions.any (fun a => (a.splitOn "Nominal stCan").length > 1) then
+    "STRATIFIED (NF + Axiom of Counting — stCan nominal shift)"
+  else
+    "STRATIFIED (Pure NF — Closed-Constant Desugaring)"
 
 partial def formatFormulaUI : Formula → String
   | Formula.atom (Atomic.eq x y) => s!"{formatVarUI x} = {formatVarUI y}"
@@ -80,8 +92,9 @@ private def printHelp (stdout : IO.FS.Stream) : IO Unit := do
   stdout.putStrLn "  show_goal                         - Display active goal context and target"
   stdout.putStrLn "  save_session <file.json>          - Persist session and theorems to JSON"
   stdout.putStrLn "  load_session <file.json>          - Load session and theorems from JSON"
-  stdout.putStrLn "  eval <formula>                    - Evaluate formula topology (default SC config)"
-  stdout.putStrLn "  eval_strict <formula>             - Evaluate under strict pure Quine NF"
+  stdout.putStrLn "  eval <formula>                    - Evaluate under pure NF closed-constant desugaring (V, Empty)"
+  stdout.putStrLn "  eval_strict <formula>             - Evaluate under raw un-desugared Quine NF syntax"
+  stdout.putStrLn "  eval_counting <formula>           - Evaluate under NF + Axiom of Counting (N stCan)"
   stdout.putStrLn "  check_strat <formula>             - Certify weak stratification"
   stdout.putStrLn "  step [formula]                    - Execute geometric check on active target or formula"
   stdout.putStrLn "  qed                               - Complete and register verified proof"
@@ -105,7 +118,7 @@ private def printHelp (stdout : IO.FS.Stream) : IO Unit := do
   stdout.putStrLn "  stratify                          - Verify weak stratification (closes admissibility goals)"
   stdout.putStrLn "  elevate [var]                     - Apply T-functor shift (x ↦ x_iota)"
   stdout.putStrLn "  collapse_loop                     - Soundly contract positive ctx equality SCCs"
-  stdout.putStrLn "  sc_cut <var>                      - Register Strongly Cantorian constant into bedrock"
+  stdout.putStrLn "  sc_cut <name>                     - Register Strongly Cantorian domain/atom (rejects V per Specker)"
   stdout.putStrLn "  schonfinkel                       - Compile target to SKI combinator term"
   stdout.putStrLn "  step                              - Run geometric check on active target"
   stdout.putStrLn "================================================================================"
@@ -166,17 +179,21 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
         | Except.error _ =>
           stdout.putStrLn s!"Failed to read file {filename}."
           repl stdin stdout env ap
-  else if cmd == "eval" || cmd == "eval_strict" then
+  else if cmd == "eval" || cmd == "eval_strict" || cmd == "eval_counting" then
     if args.isEmpty then
       stdout.putStrLn s!"Usage: {cmd} <formula>"
       repl stdin stdout env ap
     else
       let formulaStr := String.intercalate " " args
-      let cfg := if cmd == "eval_strict" then EvalConfig.strict else env.evalConfig
+      let cfg :=
+        if cmd == "eval_strict" then EvalConfig.strict
+        else if cmd == "eval_counting" then EvalConfig.counting
+        else env.evalConfig
       match parseFormulaChecked formulaStr env.macros with
       | Except.ok f =>
         match evaluateFormulaWithConfig cfg f with
-        | StratificationResult.success w => stdout.putStrLn s!"Stratification successful. Witness: {formatWitness w}"
+        | StratificationResult.success w =>
+            stdout.putStrLn s!"Stratification successful. [{formatVerdictLabel cfg f}] Witness: {formatWitness w}"
         | StratificationResult.failure c e => stdout.putStrLn s!"Error: {formatDetailedCycleSandbox c e}"
         repl stdin stdout env ap
       | Except.error e =>
@@ -201,12 +218,13 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
     let formulaStr := String.intercalate " " args
     match parseFormulaChecked formulaStr env.macros with
     | Except.ok f =>
-      let constraints := extractConstraintsWithSC env.evalConfig false 0 f
+      let desugared := desugarFormula env.evalConfig f
+      let constraints := extractConstraints desugared
       stdout.putStrLn "--- Extracting Constraints ---"
       for c in constraints do
         stdout.putStrLn (reprStr c)
       let edges := buildEdges constraints
-      let vars := getFormulaVars f
+      let vars := getFormulaVars desugared
       stdout.putStrLn "--- Graph Nodes ---"
       for v in vars do
         stdout.putStrLn (reprStr v)
@@ -364,7 +382,7 @@ partial def repl (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (env : GlobalEnv
       let vname := args.headD "x"
       match scCutTactic env.evalConfig vname state with
       | Except.ok (s, newCfg) =>
-          stdout.putStrLn s!"SC bedrock constant '{vname}' registered."
+          stdout.putStrLn s!"Strongly Cantorian domain/atom '{vname}' registered."
           stdout.putStrLn (printState s)
           repl stdin stdout { env with evalConfig := newCfg } (some { proof with goals := s })
       | Except.error e =>
@@ -415,10 +433,12 @@ def main (args : List String) : IO Unit := do
       IO.Process.exit 1
     return ()
 
-  if args.length >= 2 && (args[0]! == "--eval" || args[0]! == "--eval-strict") then
-    let strict := args[0]! == "--eval-strict"
+  if args.length >= 2 && (args[0]! == "--eval" || args[0]! == "--eval-strict" || args[0]! == "--eval-counting") then
+    let cfg :=
+      if args[0]! == "--eval-strict" then EvalConfig.strict
+      else if args[0]! == "--eval-counting" then EvalConfig.counting
+      else EvalConfig.default
     let formulaStr := String.intercalate " " args.tail
-    let cfg := if strict then EvalConfig.strict else EvalConfig.default
     match parseFormulaChecked formulaStr [] with
     | Except.error e =>
         IO.eprintln s!"Parse Error: {e}"
@@ -426,7 +446,7 @@ def main (args : List String) : IO Unit := do
     | Except.ok f =>
         match checkStratCertified cfg f with
         | StratCert.valid w =>
-            IO.println s!"Stratification successful. Witness: {formatWitness w}"
+            IO.println s!"Stratification successful. [{formatVerdictLabel cfg f}] Witness: {formatWitness w}"
             return ()
         | StratCert.invalid cyc =>
             let verts := match cyc with | [] => [] | e0 :: _ => cyc.map (·.src) ++ [e0.src]

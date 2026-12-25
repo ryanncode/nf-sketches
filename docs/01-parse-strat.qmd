@@ -185,10 +185,10 @@ The constraint extraction clearly visualizes how `K` acts as the set boundary, r
 * `stratify`: Oracle Call: Closes existential/stratification goals automatically if no negative-weight cycles exist.
 * `elevate`: Applies the T-Functor ($x \mapsto \iota"x$) to manually neutralize stratification collisions.
 * `collapse_loop`: Reduces stable 0-weight self-referential cycles into a singular graph node using iterative Tarjan SCC mapping.
-* `sc_cut <set>`: Registers a Strongly Cantorian constant in the local bedrock outside comprehensions.
+* `sc_cut <set>`: Registers a genuinely Strongly Cantorian domain or nominal atom (such as `N` under Rosser's Axiom of Counting, or `Omega`). Explicitly rejects `V` per Specker's theorem.
 
 ### Diagnostics
-* `eval <formula>` / `eval_strict <formula>`: Parse topological shift under default SC-Bedrock or strict pure Quine NF, halting if negative-weight cycles emerge.
+* `eval <formula>` / `eval_strict <formula>` / `eval_counting <formula>`: Check stratification under Pure NF closed-constant desugaring (default), raw strict syntax, or NF + Rosser's Axiom of Counting (`N` as Strongly Cantorian), halting with an explicit cycle trace if negative-weight cycles emerge.
 * `step <formula>`: Process a logical formula step-by-step, providing immediate feedback on geometric bounds.
 
 ### Differential SMT-LIB Ingestion

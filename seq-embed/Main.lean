@@ -69,7 +69,10 @@ def mkExtensionalityAxiom : Formula :=
 
 def freeVarsVar : Var → List Var
   | Var.free x => [Var.free x]
+  | Var.constOcc c i => [Var.constOcc c i]
+  | Var.stCanFree x i => [Var.stCanFree x i]
   | Var.bound _ => []
+  | Var.stCanBound _ _ => []
 
 def freeVars : Formula → List Var
   | Formula.atom (Atomic.eq y z) => freeVarsVar y ++ freeVarsVar z
@@ -93,7 +96,7 @@ def freeVars : Formula → List Var
 def openVar (k : Nat) (t : Var) (v : Var) : Var :=
   match v with
   | Var.bound i => if i == k then t else v
-  | Var.free _ => v
+  | other => other
 
 def openFormula (k : Nat) (t : Var) : Formula → Formula
   | Formula.atom (Atomic.eq y z) => Formula.atom (Atomic.eq (openVar k t y) (openVar k t z))
@@ -116,11 +119,9 @@ def instantiate (t : Var) (f : Formula) : Formula := openFormula 0 t f
 
 def substituteVar (x : String) (t : Var) : Var → Var
   | Var.free y => if x == y then t else Var.free y
-  | Var.bound i => Var.bound i
+  | other => other
 
-def shiftScopeVar (_s : Nat) : Var → Var
-  | Var.free y => Var.free y
-  | Var.bound i => Var.bound i
+def shiftScopeVar (_s : Nat) (v : Var) : Var := v
 
 def shiftScope : Nat → Formula → Formula
   | s, Formula.atom (Atomic.eq y z) => Formula.atom (Atomic.eq (shiftScopeVar s y) (shiftScopeVar s z))

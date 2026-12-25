@@ -47,6 +47,9 @@ def translateVarWithEnv (env : List String) : Var → Comb
       match env[n]? with
       | some key => Comb.var key
       | none => Comb.var s!"_{n}"
+  | Var.constOcc c i => Comb.var s!"{c}#{i}"
+  | Var.stCanFree x i => Comb.var s!"{x}#{i}"
+  | Var.stCanBound k i => Comb.var s!"_{k}#{i}"
 
 def translateVar : Var → Comb :=
   translateVarWithEnv []
